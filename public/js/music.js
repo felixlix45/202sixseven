@@ -854,13 +854,18 @@ export class ChiptunePlayer {
     this._activeNodes = this._activeNodes.filter((e) => e.stopAt > now);
   }
 
+  tryAutoPlay() {
+    if (this._userPaused || this._playing) return false;
+    return this.play({ fromGesture: false });
+  }
+
   startFromGesture() {
     if (this._userPaused || this._playing) return false;
-    return this.play();
+    return this.play({ fromGesture: true });
   }
 
   onAudioUnlocked() {
-    if (!this._playing || !this._audio) return;
+    if (!this._playing || this._userPaused || !this._audio) return;
     const ctx = this._audio.getContext();
     if (ctx && ctx.state === 'running') {
       if (!this._data) {
@@ -876,9 +881,9 @@ export class ChiptunePlayer {
     this._emitChange();
   }
 
-  play() {
+  play({ fromGesture = true } = {}) {
     if (!this._audio) return false;
-    this._audio.unlock();
+    this._audio.unlock({ fromGesture });
     const ctx = this._audio.getContext();
     if (!ctx) return false;
 
@@ -891,7 +896,9 @@ export class ChiptunePlayer {
 
     this._playing = true;
     this._nextNoteTime = ctx.currentTime + 0.05;
-    this._startScheduler();
+    if (ctx.state === 'running') {
+      this._startScheduler();
+    }
     this._emitChange();
     return true;
   }

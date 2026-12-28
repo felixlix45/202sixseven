@@ -364,6 +364,21 @@ const fireworks = new FireworksEngine(fireworksCanvas, {
     } else if (type === 'banner') {
       audio.playTownCheer();
       announce('Hello 2027 festive fireworks salvo!');
+    } else if (type === 'wheel') {
+      audio.playTownCheer();
+      announce('Festive Ferris wheel boosted!');
+    } else if (type === 'bridge') {
+      audio.playTownCheer();
+      announce('Holiday bay bridge party lit up!');
+    } else if (type === 'market') {
+      audio.playTownCheer();
+      announce('Winter market cheers with warm cocoa!');
+    } else if (type === 'pagoda') {
+      audio.playTownBell();
+      announce('Lantern pagoda chimed for lucky 2027!');
+    } else if (type === 'lighthouse') {
+      audio.playTownBell();
+      announce('North Pole lighthouse beacon flashed!');
     }
   },
 });
@@ -534,7 +549,7 @@ const skyCamera = new SkyCameraController({
         if (statusState.sensorMode === 'gyro') {
           showSkyToast('POINT PHONE TO THE SKY & TURN 360° TO FIND SANTA!');
         } else if (statusState.sensorMode === 'drag') {
-          showSkyToast('DRAG SKY TO LOOK 360° • HOLD STILL TO CHARGE');
+          showSkyToast('DRAG SKY TO LOOK 360° • TAP LANDMARKS • HOLD TO CHARGE');
         }
       }
     }
@@ -1266,7 +1281,7 @@ window.addEventListener('pointerdown', (e) => {
     return;
   }
 
-  if (fireworks.clickTownProp(e.clientX, e.clientY)) {
+  if (!skyCamera.isActive() && fireworks.clickTownProp(e.clientX, e.clientY)) {
     setSantaHover(false);
     setTownHover(false);
     return;
@@ -1370,6 +1385,11 @@ window.addEventListener('pointerup', (e) => {
 
   cancelChargeState();
 
+  if (skyCamera.isActive() && elapsed < CHARGE_SHOW_DELAY_MS && fireworks.clickTownProp(launchX, launchY)) {
+    setTownHover(false);
+    return;
+  }
+
   const pattern = pickLaunchPattern(scale);
   fireworks.launchAt(launchX, launchY, pattern, scale);
 
@@ -1395,6 +1415,7 @@ function handleGlobalAudioUnlock(e) {
   );
   ensureAudioUnlocked({ skipAutoStart: isAudioControl });
 }
+window.addEventListener('touchstart', handleGlobalAudioUnlock, { passive: true, capture: true });
 window.addEventListener('touchend', handleGlobalAudioUnlock, { passive: true, capture: true });
 window.addEventListener('pointerup', handleGlobalAudioUnlock, { passive: true, capture: true });
 window.addEventListener('click', handleGlobalAudioUnlock, { capture: true });
@@ -1431,6 +1452,8 @@ window.addEventListener('contextmenu', (e) => {
 window.addEventListener('keydown', (e) => {
   const isAudioKey =
     e.key === 'p' || e.key === 'P' || e.key === '[' || e.key === ']' || e.key === 'm' || e.key === 'M';
+  const waitingOnAudioForP =
+    (e.key === 'p' || e.key === 'P') && music && music.getState().playing && !audio.isRunning();
   ensureAudioUnlocked({ skipAutoStart: isAudioKey });
 
   if (e.key === 'Escape' && state.menuOpen) {
@@ -1457,6 +1480,12 @@ window.addEventListener('keydown', (e) => {
 
   if ((e.key === 'p' || e.key === 'P') && !isFormControl && music) {
     e.preventDefault();
+    if (waitingOnAudioForP) {
+      ensureUnmutedForMusic();
+      music.play();
+      announce(`Playing ${music.getState().track.title}`);
+      return;
+    }
     if (!music.getState().playing) ensureUnmutedForMusic();
     const playing = music.togglePlay();
     announce(playing ? `Playing ${music.getState().track.title}` : 'Music paused');
@@ -1752,6 +1781,10 @@ function init() {
   initLocalOptionLabel();
   updateTargetSubtitle();
   renderMusicTrackList();
+  if (music) {
+    music.tryAutoPlay();
+    state.autoMusicAttempted = true;
+  }
   updateMusicUI(music.getState());
   updateMuteUI();
   updateTestButtonUI();

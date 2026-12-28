@@ -1398,6 +1398,11 @@ body.is-final-ten .countdown-frame {
 
 /* ==================== EXTRA-NARROW PHONES (<= 480px, e.g. 360x640, 390x844) ==================== */
 @media (max-width: 480px) {
+  .sub-hud-stack {
+    align-items: flex-end;
+    padding-inline: max(8px, env(safe-area-inset-left)) max(8px, env(safe-area-inset-right));
+  }
+
   .mini-float-pill {
     min-block-size: 36px;
     padding: 5px 6px;
@@ -1433,6 +1438,7 @@ body.is-final-ten .countdown-frame {
   }
 
   .sky-hint-toast {
+    align-self: center;
     font-size: 0.41rem;
     padding: 4px 7px;
   }
