@@ -738,11 +738,15 @@ export class ChiptunePlayer {
       } else if (this._pausedByVisibility) {
         this._pausedByVisibility = false;
         if (this._playing) {
+          if (this._audio && typeof this._audio.unlock === 'function') {
+            this._audio.unlock({ fromGesture: false });
+          }
           const ctx = this._audio && this._audio.getContext();
           if (ctx) {
             this._nextNoteTime = ctx.currentTime + 0.05;
           }
           this._startScheduler();
+          this._emitChange();
         }
       }
     };
@@ -766,6 +770,16 @@ export class ChiptunePlayer {
 
   getState() {
     const track = this._tracks[this._trackIndex];
+    const audioRunning = Boolean(
+      this._audio &&
+        (typeof this._audio.isRunning === 'function'
+          ? this._audio.isRunning()
+          : this._audio.getContext()?.state === 'running')
+    );
+    const audioState =
+      this._audio && typeof this._audio.getState === 'function'
+        ? this._audio.getState()
+        : this._audio?.getContext()?.state || 'uninitialized';
     return {
       playing: this._playing,
       trackIndex: this._trackIndex,
@@ -780,6 +794,8 @@ export class ChiptunePlayer {
       volume: this._audio ? this._audio.getBgmVolume() : 0.45,
       userPaused: this._userPaused,
       autoCycle: this._autoCycle,
+      audioRunning,
+      audioState,
     };
   }
 
@@ -843,6 +859,23 @@ export class ChiptunePlayer {
     return this.play();
   }
 
+  onAudioUnlocked() {
+    if (!this._playing || !this._audio) return;
+    const ctx = this._audio.getContext();
+    if (ctx && ctx.state === 'running') {
+      if (!this._data) {
+        this._loadTrackData(this._trackIndex);
+      }
+      this._nextNoteTime = ctx.currentTime + 0.04;
+      if (this._timerId === null) {
+        this._startScheduler();
+      } else {
+        this._scheduleTick();
+      }
+    }
+    this._emitChange();
+  }
+
   play() {
     if (!this._audio) return false;
     this._audio.unlock();
@@ -878,6 +911,15 @@ export class ChiptunePlayer {
   }
 
   togglePlay() {
+    const audioRunning = Boolean(
+      this._audio &&
+        (typeof this._audio.isRunning === 'function'
+          ? this._audio.isRunning()
+          : this._audio.getContext()?.state === 'running')
+    );
+    if (this._playing && !audioRunning) {
+      return this.play();
+    }
     if (this._playing) {
       this.pause({ byUser: true });
       return false;

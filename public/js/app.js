@@ -56,6 +56,7 @@ const musicVolumePopEl = document.getElementById('music-volume-pop');
 const musicVolPctPopEl = document.getElementById('music-vol-pct-pop');
 const musicVolumeMenuEl = document.getElementById('music-volume-menu');
 const musicVolPctMenuEl = document.getElementById('music-vol-pct-menu');
+const audioEngineStatusEl = document.getElementById('audio-engine-status');
 
 const skyCompassEl = document.getElementById('sky-compass');
 const skyModeChipEl = document.getElementById('sky-mode-chip');
@@ -133,7 +134,7 @@ const state = {
   lastWholeSecond: null,
   lastClockSecond: null,
   lastSrMinute: null,
-  audioUnlocked: false,
+  autoMusicAttempted: false,
   punchlineToggle: false,
   maxPatternIndex: 0,
   autoPlay: true,
@@ -379,24 +380,47 @@ function syncVolumeInputs(volume) {
   if (musicVolPctMenuEl) musicVolPctMenuEl.textContent = `${pct}%`;
 }
 
+function updateAudioStatusUI() {
+  if (!audioEngineStatusEl) return;
+  audioEngineStatusEl.classList.remove('is-running', 'is-muted', 'is-interrupted', 'is-waiting');
+  if (audio.isMuted()) {
+    audioEngineStatusEl.textContent = 'MUTED';
+    audioEngineStatusEl.classList.add('is-muted');
+    return;
+  }
+  const ctxState = audio.getState();
+  if (ctxState === 'running') {
+    audioEngineStatusEl.textContent = 'RUNNING';
+    audioEngineStatusEl.classList.add('is-running');
+  } else if (ctxState === 'interrupted') {
+    audioEngineStatusEl.textContent = 'INTERRUPTED — TAP';
+    audioEngineStatusEl.classList.add('is-interrupted');
+  } else {
+    audioEngineStatusEl.textContent = 'TAP TO ENABLE';
+    audioEngineStatusEl.classList.add('is-waiting');
+  }
+}
+
 function updateMusicUI(musicState) {
   if (!musicState) return;
   const isPlaying = Boolean(musicState.playing);
+  const audioRunning = Boolean(musicState.audioRunning);
+  const isAudiblyPlaying = isPlaying && audioRunning && !audio.isMuted();
   const track = musicState.track || { title: 'We Wish You a Merry Christmas', shortTitle: 'WE WISH YOU...' };
 
   if (musicHudEl) {
-    musicHudEl.classList.toggle('is-playing', isPlaying);
+    musicHudEl.classList.toggle('is-playing', isAudiblyPlaying);
   }
   if (musicEqEl) {
-    musicEqEl.classList.toggle('is-playing', isPlaying);
+    musicEqEl.classList.toggle('is-playing', isAudiblyPlaying);
   }
   if (musicToggleGlyphEl) {
-    musicToggleGlyphEl.textContent = isPlaying ? '❚❚' : '▶';
+    musicToggleGlyphEl.textContent = isAudiblyPlaying ? '❚❚' : '▶';
   }
   if (btnMusicToggleEl) {
     btnMusicToggleEl.setAttribute(
       'aria-label',
-      isPlaying ? 'Pause background music' : 'Play background music'
+      isAudiblyPlaying ? 'Pause background music' : 'Play background music'
     );
   }
   if (musicTrackIndexEl) {
@@ -421,12 +445,13 @@ function updateMusicUI(musicState) {
     }
     const numSpan = btn.querySelector('.music-item-num');
     if (numSpan) {
-      numSpan.textContent = active && isPlaying ? '▶' : `${i + 1}.`;
+      numSpan.textContent = active && isAudiblyPlaying ? '▶' : `${i + 1}.`;
     }
   }
 
   syncVolumeInputs(musicState.volume);
-  fireworks.setMusicPlaying(Boolean(isPlaying && !audio.isMuted()));
+  updateAudioStatusUI();
+  fireworks.setMusicPlaying(isAudiblyPlaying);
 }
 
 function renderMusicTrackList() {
@@ -460,7 +485,7 @@ function renderMusicTrackList() {
 
     btn.append(left, badge);
     btn.addEventListener('click', () => {
-      unlockAudioOnce();
+      ensureAudioUnlocked({ skipAutoStart: true });
       ensureUnmutedForMusic();
       music.selectTrack(t.index, { autoPlay: true });
       announce(`Now playing: ${t.title}`);
@@ -482,6 +507,16 @@ function ensureUnmutedForMusic() {
 
 music = new ChiptunePlayer(audio, {
   onStateChange: updateMusicUI,
+});
+
+audio.setOnStateChange((ctxState) => {
+  if (ctxState === 'running' && music) {
+    music.onAudioUnlocked();
+  }
+  updateAudioStatusUI();
+  if (music) {
+    updateMusicUI(music.getState());
+  }
 });
 
 const skyCamera = new SkyCameraController({
@@ -539,8 +574,10 @@ function updateMuteUI() {
   btnMuteEl.setAttribute('aria-pressed', String(muted));
   btnMuteEl.setAttribute('aria-label', muted ? 'Unmute sound' : 'Mute sound');
   btnMuteEl.setAttribute('title', muted ? 'Sound Off (M)' : 'Sound On (M)');
+  updateAudioStatusUI();
   if (music) {
-    fireworks.setMusicPlaying(Boolean(music.getState().playing && !muted));
+    const ms = music.getState();
+    fireworks.setMusicPlaying(Boolean(ms.playing && ms.audioRunning && !muted));
   }
 }
 
@@ -550,14 +587,15 @@ function updateAutoPlayUI(enabled) {
   btnAutoplayEl.textContent = state.autoPlay ? 'AUTO: ON' : 'AUTO: OFF';
 }
 
-function unlockAudioOnce({ skipAutoStart = false } = {}) {
-  if (!state.audioUnlocked) {
-    state.audioUnlocked = true;
-    audio.unlock();
-    updateMuteUI();
-    if (music && !skipAutoStart) {
-      music.startFromGesture();
-    }
+function ensureAudioUnlocked({ skipAutoStart = false } = {}) {
+  if (!audio.isRunning()) {
+    audio.unlock({ fromGesture: true });
+  }
+  updateMuteUI();
+  updateAudioStatusUI();
+  if (music && !skipAutoStart && !state.autoMusicAttempted) {
+    state.autoMusicAttempted = true;
+    music.startFromGesture();
   }
 }
 
@@ -1187,10 +1225,15 @@ function setTownHover(isHovering) {
 
 // Event Listeners — Popover Dismiss, Clickable Santa & Town, 360° Drag-to-Look & Mega Fireworks
 window.addEventListener('pointerdown', (e) => {
+  const isToggleBtn = Boolean(
+    e.target && typeof e.target.closest === 'function' && e.target.closest('#btn-music-toggle')
+  );
   const isAudioControl = Boolean(
     e.target && typeof e.target.closest === 'function' && e.target.closest('#music-hud, #music-popover, #btn-mute')
   );
-  unlockAudioOnce({ skipAutoStart: isAudioControl });
+  if (!(isToggleBtn && music && music.getState().playing && !audio.isRunning())) {
+    ensureAudioUnlocked({ skipAutoStart: isAudioControl });
+  }
 
   if (state.menuOpen) {
     const inMenu = Boolean(
@@ -1340,6 +1383,22 @@ window.addEventListener('pointercancel', (e) => {
   cancelChargeState();
 });
 
+function handleGlobalAudioUnlock(e) {
+  const isToggleBtn = Boolean(
+    e.target && typeof e.target.closest === 'function' && e.target.closest('#btn-music-toggle')
+  );
+  if (isToggleBtn && music && music.getState().playing && !audio.isRunning()) {
+    return;
+  }
+  const isAudioControl = Boolean(
+    e.target && typeof e.target.closest === 'function' && e.target.closest('#music-hud, #music-popover, #btn-mute')
+  );
+  ensureAudioUnlocked({ skipAutoStart: isAudioControl });
+}
+window.addEventListener('touchend', handleGlobalAudioUnlock, { passive: true, capture: true });
+window.addEventListener('pointerup', handleGlobalAudioUnlock, { passive: true, capture: true });
+window.addEventListener('click', handleGlobalAudioUnlock, { capture: true });
+
 document.addEventListener('pointerleave', () => {
   setSantaHover(false);
   setTownHover(false);
@@ -1372,7 +1431,7 @@ window.addEventListener('contextmenu', (e) => {
 window.addEventListener('keydown', (e) => {
   const isAudioKey =
     e.key === 'p' || e.key === 'P' || e.key === '[' || e.key === ']' || e.key === 'm' || e.key === 'M';
-  unlockAudioOnce({ skipAutoStart: isAudioKey });
+  ensureAudioUnlocked({ skipAutoStart: isAudioKey });
 
   if (e.key === 'Escape' && state.menuOpen) {
     e.preventDefault();
@@ -1511,14 +1570,14 @@ tzSelectEl.addEventListener('change', () => {
 });
 
 btnMuteEl.addEventListener('click', () => {
-  unlockAudioOnce({ skipAutoStart: true });
+  ensureAudioUnlocked({ skipAutoStart: true });
   audio.toggleMute();
   updateMuteUI();
 });
 
 if (btnMusicPrevEl) {
   btnMusicPrevEl.addEventListener('click', () => {
-    unlockAudioOnce({ skipAutoStart: true });
+    ensureAudioUnlocked({ skipAutoStart: true });
     ensureUnmutedForMusic();
     const st = music.prev();
     announce(`Previous song: ${st.track.title}`);
@@ -1527,7 +1586,14 @@ if (btnMusicPrevEl) {
 
 if (btnMusicToggleEl) {
   btnMusicToggleEl.addEventListener('click', () => {
-    unlockAudioOnce({ skipAutoStart: true });
+    const waitingOnAudio = music.getState().playing && !audio.isRunning();
+    ensureAudioUnlocked({ skipAutoStart: true });
+    if (waitingOnAudio) {
+      ensureUnmutedForMusic();
+      music.play();
+      announce(`Playing ${music.getState().track.title}`);
+      return;
+    }
     if (!music.getState().playing) {
       ensureUnmutedForMusic();
     }
@@ -1538,7 +1604,7 @@ if (btnMusicToggleEl) {
 
 if (btnMusicNextEl) {
   btnMusicNextEl.addEventListener('click', () => {
-    unlockAudioOnce({ skipAutoStart: true });
+    ensureAudioUnlocked({ skipAutoStart: true });
     ensureUnmutedForMusic();
     const st = music.next();
     announce(`Next song: ${st.track.title}`);
@@ -1547,7 +1613,7 @@ if (btnMusicNextEl) {
 
 if (btnMusicListEl) {
   btnMusicListEl.addEventListener('click', () => {
-    unlockAudioOnce({ skipAutoStart: true });
+    ensureAudioUnlocked({ skipAutoStart: true });
     toggleMusicPopover();
   });
 }
@@ -1555,7 +1621,7 @@ if (btnMusicListEl) {
 function handleVolumeSliderInput(e) {
   const val = Number(e.target.value);
   if (!Number.isFinite(val)) return;
-  unlockAudioOnce({ skipAutoStart: true });
+  ensureAudioUnlocked({ skipAutoStart: true });
   music.setVolume(Math.max(0, Math.min(1, val / 100)));
 }
 
@@ -1566,12 +1632,12 @@ for (const slider of [musicVolumeEl, musicVolumePopEl, musicVolumeMenuEl]) {
 }
 
 btnMenuEl.addEventListener('click', () => {
-  unlockAudioOnce();
+  ensureAudioUnlocked();
   toggleMenu();
 });
 
 btnLiveReturnEl.addEventListener('click', () => {
-  unlockAudioOnce();
+  ensureAudioUnlocked();
   stopPreviewMode();
 });
 
@@ -1584,7 +1650,7 @@ btnCrtEl.addEventListener('click', () => {
 });
 
 btnSkyViewEl.addEventListener('click', async () => {
-  unlockAudioOnce();
+  ensureAudioUnlocked();
   if (skyCamera.isActive()) {
     exitSkyViewUI();
     return;
@@ -1598,26 +1664,26 @@ btnSkyViewEl.addEventListener('click', async () => {
 });
 
 btnSkyRecenterEl.addEventListener('click', () => {
-  unlockAudioOnce();
+  ensureAudioUnlocked();
   skyCamera.recenter();
   syncSkyViewToEngine();
   updateSkyCompassUI();
 });
 
 btnMinimizeCountdownEl.addEventListener('click', () => {
-  unlockAudioOnce();
+  ensureAudioUnlocked();
   if (!state.isCelebrating && !document.body.classList.contains('is-final-ten')) {
     setCountdownMinimized(true);
   }
 });
 
 countdownMiniPillEl.addEventListener('click', () => {
-  unlockAudioOnce();
+  ensureAudioUnlocked();
   setCountdownMinimized(false);
 });
 
 btnTestModeEl.addEventListener('click', () => {
-  unlockAudioOnce();
+  ensureAudioUnlocked();
   closeMenu();
   if (state.previewMode) {
     stopPreviewMode();
@@ -1627,28 +1693,28 @@ btnTestModeEl.addEventListener('click', () => {
 });
 
 btnPrevJokeEl.addEventListener('click', () => {
-  unlockAudioOnce();
+  ensureAudioUnlocked();
   jokes.prev();
 });
 
 btnNextJokeEl.addEventListener('click', () => {
-  unlockAudioOnce();
+  ensureAudioUnlocked();
   jokes.next();
 });
 
 btnReplayFlipEl.addEventListener('click', () => {
-  unlockAudioOnce();
+  ensureAudioUnlocked();
   characterStage.replayFlip();
 });
 
 btnSalvoEl.addEventListener('click', () => {
-  unlockAudioOnce();
+  ensureAudioUnlocked();
   fireworks.launchSalvo(7);
   characterStage.triggerSixSevenBounce();
 });
 
 btnAutoplayEl.addEventListener('click', () => {
-  unlockAudioOnce();
+  ensureAudioUnlocked();
   const nextAuto = !state.autoPlay;
   jokes.setAutoPlay(nextAuto);
   updateAutoPlayUI(nextAuto);

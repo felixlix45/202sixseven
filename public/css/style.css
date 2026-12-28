@@ -1823,6 +1823,33 @@ body.is-final-ten .countdown-frame {
   font-variant-numeric: tabular-nums;
 }
 
+.audio-status-row {
+  padding-bottom: 8px;
+  border-bottom: 2px dashed rgba(0, 245, 255, 0.25);
+}
+
+.audio-status-chip {
+  font-size: 0.42rem;
+  line-height: 1.1;
+  padding: 3px 6px;
+  border: 1px solid currentColor;
+  background: rgba(12, 10, 34, 0.85);
+  color: var(--neon-gold);
+  white-space: nowrap;
+}
+
+.audio-status-chip.is-running {
+  color: var(--neon-lime);
+}
+
+.audio-status-chip.is-muted {
+  color: var(--ink-muted);
+}
+
+.audio-status-chip.is-interrupted {
+  color: var(--neon-pink);
+}
+
 /* Floating 7-Song Jukebox Popover */
 .music-popover {
   position: fixed;
