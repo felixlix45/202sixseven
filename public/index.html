@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#070516">
+  <meta name="description" content="8-Bit 2026 to 2027 New Year Countdown, Pixel Fireworks, and Six-Seven Celebration Arcade.">
+  <title>2026 → 2027 | 8-Bit New Year Countdown</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect width='16' height='16' fill='%230b0820'/%3E%3Crect x='1' y='1' width='14' height='14' fill='none' stroke='%2300f5ff' stroke-width='2'/%3E%3Cpath d='M3 4h4v2H5v1h2v5H3V4zm2 4v2h1V8H5z' fill='%23ff3b7f'/%3E%3Cpath d='M9 4h4v2h-1v2h-1v4H9V8h1V6H9V4z' fill='%23ffe600'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./css/style.css">
+</head>
+<body class="crt-active">
+  <!-- Layer 0: Full-Viewport 8-Bit Pixel Night Sky & Fireworks -->
+  <canvas id="fireworks-canvas" class="fireworks-canvas" aria-hidden="true"></canvas>
+
+  <!-- Layer 1: Optional CRT Scanline Overlay -->
+  <div id="crt-overlay" class="crt-overlay" aria-hidden="true"></div>
+
+  <!-- Layer 2: Immersive Floating Chrome + Center Stage -->
+  <div class="app-shell">
+    <a href="#main-stage" class="skip-link visually-hidden">Skip to New Year stage</a>
+
+    <header class="hud-bar" aria-label="Controls">
+      <div class="hud-left">
+        <div id="music-hud" class="music-hud" role="region" aria-label="8-bit music player">
+          <button
+            type="button"
+            id="btn-music-prev"
+            class="music-ctrl-btn"
+            aria-label="Previous song"
+            title="Previous Song ([)"
+          >
+            <span aria-hidden="true">⏮</span>
+          </button>
+
+          <button
+            type="button"
+            id="btn-music-toggle"
+            class="music-ctrl-btn music-play-btn"
+            aria-label="Play background music"
+            title="Play / Pause Music (P)"
+          >
+            <span id="music-toggle-glyph" aria-hidden="true">▶</span>
+          </button>
+
+          <button
+            type="button"
+            id="btn-music-next"
+            class="music-ctrl-btn"
+            aria-label="Next song"
+            title="Next Song (])"
+          >
+            <span aria-hidden="true">⏭</span>
+          </button>
+
+          <button
+            type="button"
+            id="btn-music-list"
+            class="music-track-btn"
+            aria-expanded="false"
+            aria-controls="music-popover"
+            aria-label="Open 8-bit song playlist"
+            title="Playlist (7 songs)"
+          >
+            <span id="music-eq" class="music-eq" aria-hidden="true">
+              <span class="eq-bar"></span>
+              <span class="eq-bar"></span>
+              <span class="eq-bar"></span>
+            </span>
+            <span id="music-track-index" class="music-track-index">1/7</span>
+            <span id="music-track-title" class="music-track-title">WE WISH YOU...</span>
+          </button>
+
+          <div class="music-vol-inline">
+            <label for="music-volume" class="visually-hidden">Music volume</label>
+            <input
+              id="music-volume"
+              class="music-volume-slider"
+              type="range"
+              min="0"
+              max="100"
+              value="45"
+              title="Music Volume"
+            >
+          </div>
+        </div>
+
+        <button type="button" id="countdown-mini-pill" class="mini-float-pill countdown-mini-pill" hidden aria-label="Expand countdown">
+          <span class="mini-pill-icon" aria-hidden="true">⏱</span>
+          <span id="mini-countdown-text" class="mini-countdown-text">--:--:--</span>
+          <span class="mini-pill-expand" aria-hidden="true">[+]</span>
+        </button>
+
+        <button type="button" id="btn-live-return" class="mini-float-pill btn-live-return" hidden aria-label="Return to live server time">
+          ↺ LIVE
+        </button>
+      </div>
+
+      <div class="hud-right">
+        <button
+          type="button"
+          id="btn-sky-view"
+          class="icon-hud-btn btn-sky"
+          aria-pressed="false"
+          aria-label="Toggle 360° Sky View"
+          title="360° Sky View"
+        >
+          <span aria-hidden="true">🧭</span>
+        </button>
+
+        <button
+          type="button"
+          id="btn-mute"
+          class="icon-hud-btn btn-sfx"
+          aria-pressed="false"
+          aria-label="Toggle sound"
+          title="Sound (M)"
+        >
+          <span class="sfx-glyph" aria-hidden="true">♪</span>
+        </button>
+
+        <button
+          type="button"
+          id="btn-menu"
+          class="icon-hud-btn btn-menu"
+          aria-expanded="false"
+          aria-controls="hud-menu"
+          aria-label="Settings and controls"
+          title="Menu"
+        >
+          <span aria-hidden="true">⚙</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Compact Floating 8-Bit Playlist Popover -->
+    <section id="music-popover" class="music-popover" role="region" aria-label="8-bit song playlist" hidden>
+      <div class="music-pop-header">
+        <span class="music-pop-title">♪ 8-BIT JUKEBOX</span>
+        <span class="music-pop-badge">AUTO-CYCLE: ON</span>
+      </div>
+
+      <ul id="music-track-list" class="music-track-list" role="list"></ul>
+
+      <div class="menu-field music-pop-vol">
+        <div class="music-vol-label-row">
+          <label for="music-volume-pop" class="menu-label">MUSIC VOLUME</label>
+          <span id="music-vol-pct-pop" class="music-vol-pct">45%</span>
+        </div>
+        <input
+          id="music-volume-pop"
+          class="music-volume-slider"
+          type="range"
+          min="0"
+          max="100"
+          value="45"
+        >
+      </div>
+    </section>
+
+    <!-- Compact Floating 8-Bit Settings Popover -->
+    <section id="hud-menu" class="hud-menu" aria-label="Settings and controls" hidden>
+      <div class="menu-status-row">
+        <div id="sync-status" class="sync-inline is-syncing" role="status">
+          <span class="sync-led" aria-hidden="true"></span>
+          <span id="sync-label">SYNCING</span>
+        </div>
+        <span class="menu-dot" aria-hidden="true">·</span>
+        <div class="clock-inline" aria-label="Synced server time">
+          <time id="server-clock" class="server-clock">--:--:--</time>
+          <span id="clock-tz-tag" class="clock-tz-tag">UTC</span>
+        </div>
+      </div>
+
+      <div class="menu-field">
+        <label for="tz-select" class="menu-label">TIMEZONE</label>
+        <select id="tz-select" class="pixel-select menu-select">
+          <option value="0" selected>UTC (Server)</option>
+          <option value="420">WIB (UTC+7)</option>
+          <option value="-480">PST (UTC-8)</option>
+          <option value="-300">EST (UTC-5)</option>
+          <option value="540">JST (UTC+9)</option>
+          <option value="local" id="tz-local-option">Local Offset</option>
+        </select>
+      </div>
+
+      <div class="menu-field">
+        <div class="music-vol-label-row">
+          <label for="music-volume-menu" class="menu-label">MUSIC VOLUME</label>
+          <span id="music-vol-pct-menu" class="music-vol-pct">45%</span>
+        </div>
+        <input
+          id="music-volume-menu"
+          class="music-volume-slider"
+          type="range"
+          min="0"
+          max="100"
+          value="45"
+        >
+      </div>
+
+      <button type="button" id="btn-crt" class="pixel-btn menu-btn btn-crt" aria-pressed="true">
+        CRT SCANLINES: <span id="btn-crt-label">ON</span>
+      </button>
+
+      <button type="button" id="btn-test-mode" class="pixel-btn menu-btn btn-test" aria-pressed="false">
+        <span id="btn-test-label">⚡ TEST 2027 (T-5s)</span>
+      </button>
+    </section>
+
+    <!-- Floating Slim 360° Compass & Hint Strip (only visible when active) -->
+    <div class="sub-hud-stack">
+      <div id="sky-compass" class="sky-compass" role="region" aria-label="360 degree sky compass and Santa radar" hidden>
+        <span id="sky-mode-chip" class="sky-chip sky-mode-chip is-drag">DRAG 360°</span>
+        <span id="sky-heading" class="sky-heading">N 000° · ↑14°</span>
+        <span id="santa-radar" class="sky-chip santa-radar">SANTA …</span>
+        <button type="button" id="btn-sky-recenter" class="sky-recenter-btn" aria-label="Recenter 360° sky view" title="Recenter 360° sky view">⌖</button>
+      </div>
+
+      <div id="sky-hint-toast" class="sky-hint-toast" role="status" hidden></div>
+    </div>
+
+    <main id="main-stage" class="stage-main" tabindex="-1">
+      <h1 class="visually-hidden">2026 to 2027 8-Bit New Year Countdown and Six-Seven Celebration</h1>
+
+      <!-- Countdown Mode (Center Stage) -->
+      <section id="countdown-stage" class="countdown-stage" aria-labelledby="countdown-heading">
+        <div class="countdown-header">
+          <h2 id="countdown-heading" class="year-badge">
+            <span class="year-old">2026</span>
+            <span class="year-arrow" aria-hidden="true">→</span>
+            <span class="year-new">2027</span>
+          </h2>
+          <button type="button" id="btn-minimize-countdown" class="btn-minimize-countdown" aria-label="Minimize countdown" title="Minimize countdown (H)">–</button>
+        </div>
+
+        <div class="countdown-frame">
+          <span class="pixel-bolt bolt-tl" aria-hidden="true"></span>
+          <span class="pixel-bolt bolt-tr" aria-hidden="true"></span>
+          <span class="pixel-bolt bolt-bl" aria-hidden="true"></span>
+          <span class="pixel-bolt bolt-br" aria-hidden="true"></span>
+          <canvas
+            id="countdown-canvas"
+            class="countdown-canvas"
+            role="img"
+            aria-label="8-bit pixel countdown timer to 2027"
+          ></canvas>
+          <p id="countdown-sr-text" class="visually-hidden">Calculating time remaining until 2027.</p>
+        </div>
+
+        <p id="target-subtitle" class="countdown-whisper">2027 UTC · HOLD SKY FOR MEGA FIREWORKS · CLICK TOWN!</p>
+      </section>
+
+      <!-- Celebration Mode (Center-Stage Theater when 2027 Hits!) -->
+      <section id="celebration-stage" class="celebration-stage" aria-labelledby="celebration-heading" hidden>
+        <h2 id="celebration-heading" class="visually-hidden">Happy New Year 2027 Six-Seven Celebration Theater</h2>
+
+        <div class="character-stage-wrap">
+          <canvas
+            id="character-canvas"
+            class="character-canvas"
+            role="img"
+            aria-label="8-bit festive character rising, flipping 2026 to 2027, and celebrating with six-seven hand motion"
+          ></canvas>
+        </div>
+
+        <div id="joke-panel" class="rpg-dialogue-wrap is-pre-vibe">
+          <div class="rpg-box" role="region" aria-label="Six-Seven Joke Dialogue Box">
+            <div class="rpg-header">
+              <div class="rpg-header-left">
+                <span class="speaker-badge">6-7 BOT</span>
+                <span id="joke-tag" class="joke-tag">SIX-SEVEN</span>
+              </div>
+              <span id="joke-counter" class="joke-counter">1 / 22</span>
+            </div>
+
+            <div class="rpg-body">
+              <p id="joke-setup" class="joke-setup">BOOTING 2027 SIX-SEVEN ENGINE...</p>
+              <p id="joke-punchline" class="joke-punchline"></p>
+            </div>
+
+            <span id="rpg-caret" class="rpg-caret" aria-hidden="true">▼</span>
+          </div>
+
+          <div class="arcade-controls" role="group" aria-label="Celebration and joke controls">
+            <button type="button" id="btn-prev-joke" class="pixel-btn btn-cyan">◀ PREV</button>
+            <button type="button" id="btn-next-joke" class="pixel-btn btn-gold">NEXT JOKE ▶</button>
+            <button type="button" id="btn-replay-flip" class="pixel-btn btn-magenta">6→7 REPLAY</button>
+            <button type="button" id="btn-salvo" class="pixel-btn btn-lime">🎆 SALVO!</button>
+            <button type="button" id="btn-autoplay" class="pixel-btn btn-violet" aria-pressed="true">AUTO: ON</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Floating 8-Bit Firework Charge Gauge (follows pointer during long-press) -->
+  <div id="charge-hud" class="charge-hud" hidden aria-hidden="true">
+    <div class="charge-hud-top">
+      <span id="charge-tier" class="charge-tier">CHARGE</span>
+      <span id="charge-mult" class="charge-mult">1.0x</span>
+    </div>
+    <div class="charge-bar" aria-hidden="true">
+      <span class="charge-seg"></span>
+      <span class="charge-seg"></span>
+      <span class="charge-seg"></span>
+      <span class="charge-seg"></span>
+      <span class="charge-seg"></span>
+      <span class="charge-seg"></span>
+      <span class="charge-seg"></span>
+      <span class="charge-seg"></span>
+      <span class="charge-seg"></span>
+      <span class="charge-seg"></span>
+    </div>
+  </div>
+
+  <!-- Centralized Polite Live Region for Screen Reader Milestones -->
+  <div id="sr-announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

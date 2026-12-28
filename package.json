@@ -1,0 +1,13 @@
+{
+  "name": "202sixseven",
+  "version": "1.0.0",
+  "description": "8-Bit 2026 to 2027 New Year Countdown, Pixel Fireworks, Chiptune Jukebox, and Festive Interactive Town",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}
