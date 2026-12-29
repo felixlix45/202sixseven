@@ -1086,12 +1086,106 @@ dialog.arcade-hub-dialog::backdrop {
 }
 
 /* ==================== TAB 6: 8-BIT POSTCARD ==================== */
+.postcard-ratio-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  margin-bottom: 8px;
+}
+
+.postcard-ratio-header .customizer-heading {
+  margin: 0;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.postcard-res-badge {
+  display: inline-block;
+  padding: 4px 8px;
+  font-size: 0.44rem;
+  line-height: 1.2;
+  color: var(--neon-cyan);
+  background: rgba(8, 12, 38, 0.9);
+  border: 2px solid var(--neon-cyan);
+  box-shadow: 2px 2px 0 #050312;
+  letter-spacing: 0.04em;
+}
+
+.postcard-ratio-group {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.postcard-ratio-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 7px 4px;
+  min-block-size: 40px;
+  font-family: inherit;
+  color: var(--text-soft, #d5e4ff);
+  background: rgba(16, 12, 46, 0.92);
+  border: 2px solid #48548c;
+  box-shadow: 2px 2px 0 #050312;
+  cursor: pointer;
+  transition: transform 80ms steps(2), border-color 120ms linear, background-color 120ms linear;
+}
+
+.postcard-ratio-btn:hover {
+  border-color: var(--neon-cyan);
+  color: #ffffff;
+}
+
+.postcard-ratio-btn.is-selected,
+.postcard-ratio-btn[aria-checked="true"] {
+  background: rgba(28, 20, 74, 0.98);
+  border-color: var(--neon-gold);
+  color: var(--neon-gold);
+  box-shadow:
+    inset 0 0 0 1px var(--neon-pink),
+    3px 3px 0 #050312;
+}
+
+.postcard-ratio-btn:active {
+  transform: translate(1px, 1px);
+}
+
+.postcard-ratio-btn:focus-visible {
+  outline: 2px solid var(--neon-cyan);
+  outline-offset: 2px;
+}
+
+.postcard-ratio-label {
+  font-size: 0.5rem;
+  line-height: 1.1;
+}
+
+.postcard-ratio-sub {
+  font-size: 0.34rem;
+  line-height: 1.1;
+  opacity: 0.8;
+}
+
+.postcard-preview-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  margin-bottom: 12px;
+}
+
 .postcard-preview-wrap {
   position: relative;
   width: 100%;
-  aspect-ratio: 16 / 9;
+  aspect-ratio: var(--postcard-aspect, 16 / 9);
+  max-height: min(44dvh, 360px);
   padding: 6px;
-  margin-bottom: 12px;
   background:
     repeating-conic-gradient(rgba(255, 255, 255, 0.04) 0% 25%, rgba(7, 5, 22, 0.92) 0% 50%)
     50% / 16px 16px;
@@ -1100,6 +1194,13 @@ dialog.arcade-hub-dialog::backdrop {
     inset 0 0 0 2px var(--neon-cyan),
     4px 4px 0 #050312;
   overflow: hidden;
+}
+
+.postcard-preview-wrap[data-orientation="square"],
+.postcard-preview-wrap[data-orientation="portrait"] {
+  width: auto;
+  height: min(44dvh, 360px);
+  max-width: 100%;
 }
 
 .postcard-preview-img {
@@ -1260,6 +1361,28 @@ dialog.arcade-hub-dialog::backdrop {
     width: 100%;
   }
 
+  .postcard-ratio-group {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 4px;
+  }
+
+  .postcard-ratio-btn {
+    padding: 6px 2px;
+  }
+
+  .postcard-ratio-label {
+    font-size: 0.44rem;
+  }
+
+  .postcard-ratio-sub {
+    display: none;
+  }
+
+  .postcard-preview-wrap[data-orientation="square"],
+  .postcard-preview-wrap[data-orientation="portrait"] {
+    height: min(38dvh, 300px);
+  }
+
   .postcard-actions > * {
     flex: 1 1 100%;
   }
@@ -1302,6 +1425,18 @@ dialog.arcade-hub-dialog::backdrop {
     padding: 9px 12px;
   }
 
+  .postcard-preview-wrap,
+  .postcard-preview-wrap[data-orientation="square"],
+  .postcard-preview-wrap[data-orientation="portrait"] {
+    max-height: min(40dvh, 175px);
+    height: auto;
+  }
+
+  .postcard-preview-wrap[data-orientation="square"],
+  .postcard-preview-wrap[data-orientation="portrait"] {
+    height: min(40dvh, 175px);
+  }
+
   .rhythm-hud {
     top: calc(max(6px, env(safe-area-inset-top)) + 78px);
     padding: 4px 9px;
@@ -1332,6 +1467,7 @@ dialog.arcade-hub-dialog::backdrop {
   .pixel-input,
   .zone-row,
   .upgrade-card button,
+  .postcard-ratio-btn,
   .postcard-actions button,
   .wish-form button,
   .global-sky-toggle-row button {
@@ -1364,7 +1500,8 @@ dialog.arcade-hub-dialog::backdrop {
   .advent-reward-btn,
   .passport-progress-fill,
   .color-swatch,
-  .zone-row {
+  .zone-row,
+  .postcard-ratio-btn {
     transition: none !important;
   }
 }

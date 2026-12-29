@@ -15,6 +15,9 @@ import {
   HOPPER_ZONES,
 } from './retention-store.js';
 import {
+  POSTCARD_RATIOS,
+  DEFAULT_POSTCARD_RATIO,
+  getPostcardRatio,
   composePostcardCanvas,
   downloadPostcard,
   sharePostcard,
@@ -216,8 +219,13 @@ export class RetentionHubController {
 
     this._zoneRowEls = new Map();
 
+    this._postcardRatio = DEFAULT_POSTCARD_RATIO;
+    this._postcardPreviewWrapEl = null;
     this._postcardImgEl = null;
     this._postcardStatusEl = null;
+    this._postcardResBadgeEl = null;
+    this._postcardRatioBtns = new Map();
+    this._postcardPreviewUrl = null;
 
     this._unsubscribeStore = null;
 
@@ -1427,13 +1435,78 @@ export class RetentionHubController {
     if (!panel) return;
 
     const frag = document.createDocumentFragment();
+    const activePreset = getPostcardRatio(this._postcardRatio);
 
+    // Ratio toolbar with resolution readout
+    const ratioHeader = el('div', 'postcard-ratio-header');
+    const ratioLabel = el('span', 'customizer-heading');
+    ratioLabel.textContent = '📐 RATIO';
+    const resBadge = el('span', 'postcard-res-badge');
+    resBadge.textContent = `${activePreset.width}×${activePreset.height} HD PNG`;
+    this._postcardResBadgeEl = resBadge;
+    ratioHeader.append(ratioLabel, resBadge);
+
+    const ratioGroup = el('div', 'postcard-ratio-group', {
+      role: 'radiogroup',
+      'aria-label': 'Postcard aspect ratio',
+    });
+    this._postcardRatioBtns.clear();
+
+    POSTCARD_RATIOS.forEach((preset, idx) => {
+      const selected = preset.id === activePreset.id;
+      const btn = el('button', 'postcard-ratio-btn', {
+        type: 'button',
+        role: 'radio',
+        'aria-checked': String(selected),
+        'aria-label': `${preset.label} ${preset.title} (${preset.width} by ${preset.height} pixels)`,
+        tabindex: selected ? '0' : '-1',
+        'data-ratio': preset.id,
+      });
+      if (selected) btn.classList.add('is-selected');
+
+      const glyph = el('span', 'postcard-ratio-label');
+      glyph.textContent = preset.label;
+      const sub = el('span', 'postcard-ratio-sub');
+      sub.textContent = preset.title.toUpperCase();
+      btn.append(glyph, sub);
+
+      btn.addEventListener('click', () => {
+        this._selectPostcardRatio(preset.id);
+      });
+      btn.addEventListener('keydown', (e) => {
+        let nextIdx = -1;
+        if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+          nextIdx = (idx + 1) % POSTCARD_RATIOS.length;
+        } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+          nextIdx = (idx - 1 + POSTCARD_RATIOS.length) % POSTCARD_RATIOS.length;
+        } else if (e.key === 'Home') {
+          nextIdx = 0;
+        } else if (e.key === 'End') {
+          nextIdx = POSTCARD_RATIOS.length - 1;
+        }
+        if (nextIdx === -1) return;
+        e.preventDefault();
+        const targetPreset = POSTCARD_RATIOS[nextIdx];
+        this._selectPostcardRatio(targetPreset.id);
+        const nextBtn = this._postcardRatioBtns.get(targetPreset.id);
+        if (nextBtn) nextBtn.focus();
+      });
+
+      this._postcardRatioBtns.set(preset.id, btn);
+      ratioGroup.appendChild(btn);
+    });
+
+    const previewStage = el('div', 'postcard-preview-stage');
     const previewWrap = el('div', 'postcard-preview-wrap');
+    this._postcardPreviewWrapEl = previewWrap;
+    this._applyPostcardPreviewAspect(activePreset);
+
     const img = el('img', 'postcard-preview-img', {
-      alt: '2026 to 2027 8-Bit New Year postcard snapshot preview',
+      alt: `2026 to 2027 8-Bit New Year postcard snapshot preview (${activePreset.label})`,
     });
     this._postcardImgEl = img;
     previewWrap.appendChild(img);
+    previewStage.appendChild(previewWrap);
 
     const actions = el('div', 'postcard-actions');
     const refreshBtn = el('button', 'pixel-btn btn-cyan', { type: 'button' });
@@ -1443,20 +1516,22 @@ export class RetentionHubController {
     });
 
     const saveBtn = el('button', 'pixel-btn btn-gold', { type: 'button' });
-    saveBtn.textContent = '⬇ SAVE PNG';
+    saveBtn.textContent = '⬇ SAVE HD PNG';
     saveBtn.addEventListener('click', () => {
       if (!this._postcardCanvas) {
         this._capturePostcard({ playSound: false });
       }
-      const ok = downloadPostcard(this._postcardCanvas);
+      const preset = getPostcardRatio(this._postcardRatio);
+      const filename = `202sixseven-2027-postcard-${preset.fileTag}.png`;
+      const ok = downloadPostcard(this._postcardCanvas, filename);
       this._setPostcardStatus(
-        ok ? '✓ SAVED 202SIXSEVEN-2027-POSTCARD.PNG' : 'Could not export PNG.'
+        ok ? `✓ SAVED ${filename.toUpperCase()}` : 'Could not export PNG.'
       );
       if (ok) {
         this.showToast({
           icon: '📸',
-          title: 'POSTCARD SAVED!',
-          sub: '1200×675 crisp 8-bit PNG downloaded',
+          title: 'HD POSTCARD SAVED!',
+          sub: `${preset.width}×${preset.height} (${preset.label}) crisp 8-bit PNG`,
         });
       }
     });
@@ -1467,20 +1542,23 @@ export class RetentionHubController {
       if (!this._postcardCanvas) {
         this._capturePostcard({ playSound: false });
       }
+      const preset = getPostcardRatio(this._postcardRatio);
+      const filename = `202sixseven-2027-postcard-${preset.fileTag}.png`;
       shareBtn.disabled = true;
       try {
         const res = await sharePostcard(this._postcardCanvas, {
           title: '2026 → 2027 8-Bit New Year Postcard',
           text: `Celebrating 2027 in 202sixseven (${this._getSelectedTzLabel()})!`,
+          filename,
         });
         if (res.cancelled) {
           this._setPostcardStatus('Share cancelled.');
         } else if (res.method === 'share') {
-          this._setPostcardStatus('✓ SHARED POSTCARD!');
+          this._setPostcardStatus(`✓ SHARED ${preset.label} HD POSTCARD!`);
         } else if (res.method === 'clipboard') {
-          this._setPostcardStatus('✓ COPIED PNG TO CLIPBOARD!');
+          this._setPostcardStatus(`✓ COPIED ${preset.width}×${preset.height} PNG TO CLIPBOARD!`);
         } else {
-          this._setPostcardStatus('✓ DOWNLOADED PNG SNAPSHOT!');
+          this._setPostcardStatus(`✓ DOWNLOADED ${preset.label} HD SNAPSHOT!`);
         }
       } catch {
         this._setPostcardStatus('Could not share postcard.');
@@ -1492,10 +1570,44 @@ export class RetentionHubController {
     actions.append(refreshBtn, saveBtn, shareBtn);
 
     this._postcardStatusEl = el('p', 'postcard-status', { role: 'status' });
-    frag.append(previewWrap, actions, this._postcardStatusEl);
+    frag.append(ratioHeader, ratioGroup, previewStage, actions, this._postcardStatusEl);
     panel.replaceChildren(frag);
 
     this._capturePostcard({ playSound: false });
+  }
+
+  _applyPostcardPreviewAspect(preset) {
+    if (!this._postcardPreviewWrapEl || !preset) return;
+    this._postcardPreviewWrapEl.style.setProperty('--postcard-aspect', preset.cssAspect);
+    const orientation =
+      preset.height > preset.width
+        ? 'portrait'
+        : preset.height === preset.width
+          ? 'square'
+          : 'landscape';
+    this._postcardPreviewWrapEl.dataset.orientation = orientation;
+  }
+
+  _selectPostcardRatio(ratioId) {
+    const preset = getPostcardRatio(ratioId);
+    if (!preset) return;
+    this._postcardRatio = preset.id;
+
+    for (const [id, btn] of this._postcardRatioBtns.entries()) {
+      const selected = id === preset.id;
+      btn.setAttribute('aria-checked', String(selected));
+      btn.setAttribute('tabindex', selected ? '0' : '-1');
+      btn.classList.toggle('is-selected', selected);
+    }
+    if (this._postcardResBadgeEl) {
+      this._postcardResBadgeEl.textContent = `${preset.width}×${preset.height} HD PNG`;
+    }
+    this._applyPostcardPreviewAspect(preset);
+    if (this._postcardImgEl) {
+      this._postcardImgEl.alt = `2026 to 2027 8-Bit New Year postcard snapshot preview (${preset.label})`;
+    }
+
+    this._capturePostcard({ playSound: true });
   }
 
   _setPostcardStatus(msg) {
@@ -1504,11 +1616,23 @@ export class RetentionHubController {
     }
   }
 
+  _revokePostcardPreviewUrl() {
+    if (this._postcardPreviewUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      try {
+        URL.revokeObjectURL(this._postcardPreviewUrl);
+      } catch {
+        // Ignore
+      }
+    }
+    this._postcardPreviewUrl = null;
+  }
+
   _capturePostcard({ playSound = false } = {}) {
     if (playSound && this._audio && typeof this._audio.playSnapshotShutter === 'function') {
       this._audio.playSnapshotShutter();
     }
 
+    const preset = getPostcardRatio(this._postcardRatio);
     const canvases = this._getCanvases() || {};
     const s = this._store ? this._store.getState() : null;
     const stats = s
@@ -1522,7 +1646,13 @@ export class RetentionHubController {
     const customVillagerName =
       s && s.customVillager && s.customVillager.enabled ? s.customVillager.name : '';
 
+    const crtActive =
+      typeof document !== 'undefined' &&
+      document.body &&
+      document.body.classList.contains('crt-active');
+
     this._postcardCanvas = composePostcardCanvas({
+      fireworksEngine: this._fireworks || null,
       fireworksCanvas: canvases.fireworksCanvas || null,
       countdownCanvas: canvases.countdownCanvas || null,
       characterCanvas: canvases.characterCanvas || null,
@@ -1531,19 +1661,54 @@ export class RetentionHubController {
       tzLabel: this._getSelectedTzLabel() || 'UTC',
       stats,
       customVillagerName,
+      ratio: preset.id,
+      crtActive,
     });
 
     if (this._postcardImgEl && this._postcardCanvas) {
-      try {
-        this._postcardImgEl.src = this._postcardCanvas.toDataURL('image/png');
-      } catch {
-        this._setPostcardStatus('Preview unavailable.');
+      const targetImg = this._postcardImgEl;
+      const targetCanvas = this._postcardCanvas;
+      if (
+        typeof targetCanvas.toBlob === 'function' &&
+        typeof URL !== 'undefined' &&
+        typeof URL.createObjectURL === 'function'
+      ) {
+        try {
+          targetCanvas.toBlob((blob) => {
+            if (!blob) {
+              try {
+                targetImg.src = targetCanvas.toDataURL('image/png');
+              } catch {
+                this._setPostcardStatus('Preview unavailable.');
+              }
+              return;
+            }
+            if (this._postcardCanvas !== targetCanvas) return;
+            this._revokePostcardPreviewUrl();
+            const url = URL.createObjectURL(blob);
+            this._postcardPreviewUrl = url;
+            targetImg.src = url;
+          }, 'image/png');
+        } catch {
+          try {
+            targetImg.src = targetCanvas.toDataURL('image/png');
+          } catch {
+            this._setPostcardStatus('Preview unavailable.');
+          }
+        }
+      } else {
+        try {
+          targetImg.src = targetCanvas.toDataURL('image/png');
+        } catch {
+          this._setPostcardStatus('Preview unavailable.');
+        }
       }
     }
+
     if (playSound) {
-      this._setPostcardStatus('✓ SNAPSHOT UPDATED!');
+      this._setPostcardStatus(`✓ UPDATED · ${preset.width}×${preset.height} (${preset.label})`);
     } else {
-      this._setPostcardStatus('1200×675 PIXEL POSTCARD READY');
+      this._setPostcardStatus(`${preset.width}×${preset.height} (${preset.label}) HD 8-BIT POSTCARD READY`);
     }
   }
 
@@ -1552,6 +1717,7 @@ export class RetentionHubController {
       clearTimeout(this._toastTimer);
       this._toastTimer = null;
     }
+    this._revokePostcardPreviewUrl();
     if (this._unsubscribeStore) {
       this._unsubscribeStore();
       this._unsubscribeStore = null;

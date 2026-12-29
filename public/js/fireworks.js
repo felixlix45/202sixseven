@@ -366,10 +366,24 @@ function snap(v) {
 export class FireworksEngine {
   constructor(
     canvas,
-    { onExplode, onSantaBell, onLaunch, onTownInteract, onGiftCatch, onSnowballHit, onLanternRead } = {}
+    {
+      onExplode,
+      onSantaBell,
+      onLaunch,
+      onTownInteract,
+      onGiftCatch,
+      onSnowballHit,
+      onLanternRead,
+      isSnapshot = false,
+      width = 0,
+      height = 0,
+    } = {}
   ) {
     this.canvas = canvas;
     this.ctx = canvas ? canvas.getContext('2d', { alpha: false }) : null;
+    this._isSnapshot = Boolean(isSnapshot);
+    this._fixedWidth = width > 0 ? Math.round(width) : 0;
+    this._fixedHeight = height > 0 ? Math.round(height) : 0;
     this._onExplode = typeof onExplode === 'function' ? onExplode : null;
     this._onSantaBell = typeof onSantaBell === 'function' ? onSantaBell : null;
     this._onLaunch = typeof onLaunch === 'function' ? onLaunch : null;
@@ -544,22 +558,27 @@ export class FireworksEngine {
     this._motionQuery = null;
     this._onMotionChange = null;
     if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-      this._motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
-      this._reducedMotion = Boolean(this._motionQuery.matches);
-      this._onMotionChange = (e) => {
-        this._reducedMotion = Boolean(e.matches);
-      };
-      if (typeof this._motionQuery.addEventListener === 'function') {
-        this._motionQuery.addEventListener('change', this._onMotionChange);
-      } else if (typeof this._motionQuery.addListener === 'function') {
-        this._motionQuery.addListener(this._onMotionChange);
+      const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+      this._reducedMotion = Boolean(mq.matches);
+      if (!this._isSnapshot) {
+        this._motionQuery = mq;
+        this._onMotionChange = (e) => {
+          this._reducedMotion = Boolean(e.matches);
+        };
+        if (typeof this._motionQuery.addEventListener === 'function') {
+          this._motionQuery.addEventListener('change', this._onMotionChange);
+        } else if (typeof this._motionQuery.addListener === 'function') {
+          this._motionQuery.addListener(this._onMotionChange);
+        }
       }
     }
 
     this._boundLoop = this._loop.bind(this);
 
     if (this.canvas) {
-      this.canvas.style.imageRendering = 'pixelated';
+      if (this.canvas.style) {
+        this.canvas.style.imageRendering = 'pixelated';
+      }
       this.resize();
     }
   }
@@ -593,15 +612,26 @@ export class FireworksEngine {
     this._chargePreview = null;
   }
 
-  resize() {
+  resize(explicitW = 0, explicitH = 0) {
     if (!this.canvas || !this.ctx) return;
 
-    const rect = this.canvas.getBoundingClientRect();
-    const fallbackW = typeof window !== 'undefined' ? window.innerWidth : 800;
-    const fallbackH = typeof window !== 'undefined' ? window.innerHeight : 600;
+    if (explicitW > 0 && explicitH > 0) {
+      this._fixedWidth = Math.round(explicitW);
+      this._fixedHeight = Math.round(explicitH);
+    }
 
-    const w = Math.max(1, Math.round(rect.width > 0 ? rect.width : fallbackW));
-    const h = Math.max(1, Math.round(rect.height > 0 ? rect.height : fallbackH));
+    let w;
+    let h;
+    if (this._fixedWidth > 0 && this._fixedHeight > 0) {
+      w = Math.max(1, this._fixedWidth);
+      h = Math.max(1, this._fixedHeight);
+    } else {
+      const rect = this.canvas.getBoundingClientRect();
+      const fallbackW = typeof window !== 'undefined' ? window.innerWidth : 800;
+      const fallbackH = typeof window !== 'undefined' ? window.innerHeight : 600;
+      w = Math.max(1, Math.round(rect.width > 0 ? rect.width : fallbackW));
+      h = Math.max(1, Math.round(rect.height > 0 ? rect.height : fallbackH));
+    }
 
     this._width = w;
     this._height = h;
@@ -9570,5 +9600,278 @@ export class FireworksEngine {
       ctx.fillStyle = flip ? c.color : c.light;
       ctx.fillRect(gx, gy, PX, PX);
     }
+  }
+
+  _advanceSnapshotParticles(dt) {
+    for (let i = this._particles.length - 1; i >= 0; i--) {
+      const p = this._particles[i];
+      p.age += dt;
+      if (p.age >= p.life) {
+        this._particles.splice(i, 1);
+        continue;
+      }
+      if (p.isSky3D) {
+        p.prevAz = p.az;
+        p.prevEl = p.el;
+        const damping = Math.exp(-p.drag * dt);
+        p.vAz *= damping;
+        p.vEl *= damping;
+        p.vEl -= p.gravityEl * dt;
+        p.az = normalizeYaw(p.az + p.vAz * dt);
+        p.el += p.vEl * dt;
+        if (this._skyView.enabled) {
+          const cur = this._projectSky(p.az, p.el);
+          const prv = this._projectSky(p.prevAz, p.prevEl);
+          p.x = cur.sx;
+          p.y = cur.sy;
+          p.prevX = prv.sx;
+          p.prevY = prv.sy;
+        }
+      } else {
+        p.prevX = p.x;
+        p.prevY = p.y;
+        const damping = Math.exp(-p.drag * dt);
+        p.vx *= damping;
+        p.vy *= damping;
+        p.vy += p.gravity * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+      }
+    }
+  }
+
+  /**
+   * Render a crisp, non-destructive offscreen snapshot of the live 8-bit sky,
+   * fireworks, wish lanterns, Santa, weather, and full enlarged festive town at
+   * any target logical resolution (ideal for multi-aspect-ratio HD postcards).
+   *
+   * @param {number} targetW
+   * @param {number} targetH
+   * @returns {HTMLCanvasElement|null}
+   */
+  renderSnapshot(targetW, targetH) {
+    if (typeof document === 'undefined') return null;
+    const w = Math.max(320, Math.round(targetW || this._width || 1280));
+    const h = Math.max(320, Math.round(targetH || this._height || 720));
+
+    const offCanvas = document.createElement('canvas');
+    offCanvas.width = w;
+    offCanvas.height = h;
+
+    const snapEngine = new FireworksEngine(offCanvas, {
+      isSnapshot: true,
+      width: w,
+      height: h,
+    });
+
+    snapEngine._mode = this._mode;
+    snapEngine._elapsed = this._elapsed;
+    snapEngine._musicPlaying = this._musicPlaying;
+    snapEngine._countdownRemainingMs = this._countdownRemainingMs;
+    snapEngine._isCelebration = this._isCelebration;
+    snapEngine._hasUnclaimedAdvent = this._hasUnclaimedAdvent;
+    snapEngine._beatPhase = this._beatPhase;
+    snapEngine._rhythmCombo = this._rhythmCombo;
+    snapEngine._skyView = { ...this._skyView };
+    snapEngine._bayBoat360 = { ...this._bayBoat360 };
+    snapEngine._landmarkGlowUntil = { ...this._landmarkGlowUntil };
+    snapEngine._treeWaveUntil = this._treeWaveUntil;
+    snapEngine._bellRingTimer = this._bellRingTimer;
+    snapEngine._bannerFlashUntil = this._bannerFlashUntil;
+    snapEngine._crowdCheerUntil = this._crowdCheerUntil;
+    snapEngine._wheelBoostUntil = this._wheelBoostUntil;
+    snapEngine._cocoaBoostUntil = this._cocoaBoostUntil;
+    snapEngine._rinkSpinUntil = this._rinkSpinUntil;
+    snapEngine._trainBoostUntil = this._trainBoostUntil;
+
+    snapEngine.setWeather(this._weather);
+    snapEngine.setTownUpgrades(this._townUpgrades);
+    snapEngine.setUnlockedHats(Array.from(this._unlockedHats));
+    if (this._customVillagerConfig && this._customVillagerConfig.enabled) {
+      snapEngine.setCustomVillager(this._customVillagerConfig);
+      // Keep the VIP villager crisp in town without forcing an unrequested popup
+      for (const v of snapEngine._villagers) {
+        if (v.isCustom) v.bubble = null;
+      }
+      for (const v3 of snapEngine._villagers360) {
+        if (v3.isCustom) v3.bubble = null;
+      }
+    }
+    snapEngine.setWishLanterns(this._wishLanternData);
+
+    // Light up extra festive windows in celebration mode
+    if (snapEngine._mode === 'celebration') {
+      for (const b of snapEngine._buildings) {
+        for (const win of b.windows) {
+          if (!win.lit && ((win.gx + win.gy) % 3 === 0)) {
+            win.lit = true;
+          }
+        }
+      }
+    }
+
+    // Keep unlocked Holiday Express train clearly framed along the plaza
+    if (snapEngine._townUpgrades.pixelTrain) {
+      const liveFrac = this._width > 0 ? this._trainX / this._width : 0.24;
+      snapEngine._trainX =
+        liveFrac > 0.05 && liveFrac < 0.78
+          ? Math.round((liveFrac * w) / PX) * PX
+          : Math.round((w * 0.24) / PX) * PX;
+    }
+
+    const srcW = Math.max(1, this._width || w);
+    const srcH = Math.max(1, this._height || h);
+    const sx = w / srcW;
+    const sy = h / srcH;
+
+    if (snapEngine._skyView.enabled) {
+      snapEngine._particles = this._particles
+        .filter((p) => p.isSky3D)
+        .map((p) => {
+          const copy = { ...p };
+          const cur = snapEngine._projectSky(copy.az, copy.el);
+          const prv = snapEngine._projectSky(copy.prevAz ?? copy.az, copy.prevEl ?? copy.el);
+          copy.x = cur.sx;
+          copy.y = cur.sy;
+          copy.prevX = prv.sx;
+          copy.prevY = prv.sy;
+          return copy;
+        });
+      snapEngine._rockets = this._rockets
+        .filter((r) => r.isSky3D)
+        .map((r) => ({ ...r, trail: Array.isArray(r.trail) ? r.trail.map((t) => ({ ...t })) : [] }));
+      snapEngine._flashes = this._flashes.filter((f) => f.isSky3D).map((f) => ({ ...f }));
+      snapEngine._meteors360 = this._meteors360.map((m) => ({ ...m }));
+      snapEngine._shootingStar360 = this._shootingStar360 ? { ...this._shootingStar360 } : null;
+      snapEngine._santa360 = { ...this._santa360 };
+      snapEngine._santa360Dust = this._santa360Dust.map((d) => ({ ...d }));
+
+      if (snapEngine._particles.length < 24) {
+        const yaw = snapEngine._skyView.yawDeg;
+        const burstSpecs = [
+          { az: normalizeYaw(yaw - 19), el: 34, pattern: 'starburst', palette: PALETTE[1] },
+          { az: normalizeYaw(yaw + 19), el: 30, pattern: 'crown', palette: PALETTE[2] },
+        ];
+        for (const spec of burstSpecs) {
+          const proj = snapEngine._projectSky(spec.az, spec.el);
+          snapEngine._explodeRocket({
+            targetX: proj.sx,
+            targetY: proj.sy,
+            targetAz: spec.az,
+            targetEl: spec.el,
+            isSky3D: true,
+            pattern: spec.pattern,
+            palette: spec.palette,
+            scale: 1.45,
+          });
+        }
+        for (let step = 0; step < 10; step++) {
+          snapEngine._advanceSnapshotParticles(0.018);
+        }
+      }
+    } else {
+      const skyCeiling = Math.max(PX * 16, snapEngine._skylineTopPx - PX * 4);
+      const srcSkyCeiling = Math.max(PX * 16, this._skylineTopPx - PX * 4);
+      const skySy = skyCeiling / srcSkyCeiling;
+
+      snapEngine._particles = this._particles
+        .filter((p) => !p.isSky3D)
+        .map((p) => ({
+          ...p,
+          x: p.x * sx,
+          y: Math.min(skyCeiling, p.y * skySy),
+          prevX: (p.prevX ?? p.x) * sx,
+          prevY: Math.min(skyCeiling, (p.prevY ?? p.y) * skySy),
+        }));
+      snapEngine._rockets = this._rockets
+        .filter((r) => !r.isSky3D)
+        .map((r) => ({
+          ...r,
+          x: r.x * sx,
+          y: r.y * sy,
+          startX: r.startX * sx,
+          startY: r.startY * sy,
+          targetX: r.targetX * sx,
+          targetY: Math.min(skyCeiling, r.targetY * skySy),
+          trail: Array.isArray(r.trail)
+            ? r.trail.map((t) => ({ ...t, x: t.x * sx, y: t.y * sy }))
+            : [],
+        }));
+      snapEngine._flashes = this._flashes
+        .filter((f) => !f.isSky3D)
+        .map((f) => ({
+          ...f,
+          x: f.x * sx,
+          y: Math.min(skyCeiling, f.y * skySy),
+        }));
+      snapEngine._meteors = this._meteors.map((m) => ({
+        ...m,
+        x: m.x * sx,
+        y: Math.min(skyCeiling, m.y * skySy),
+      }));
+      snapEngine._shootingStar = this._shootingStar
+        ? {
+            ...this._shootingStar,
+            x: this._shootingStar.x * sx,
+            y: Math.min(skyCeiling, this._shootingStar.y * skySy),
+          }
+        : null;
+      snapEngine._fallingGifts = this._fallingGifts
+        .filter((g) => !g.isSky3D)
+        .map((g) => ({ ...g, x: g.x * sx, y: g.y * sy }));
+
+      if (this._santa) {
+        const sCopy = { ...this._santa };
+        sCopy.cellPx = PX;
+        sCopy.width = SANTA_FRAME_A[0].length * PX;
+        sCopy.height = SANTA_FRAME_A.length * PX;
+        sCopy.x = clamp(this._santa.x * sx, PX * 4, Math.max(PX * 4, w - sCopy.width - PX * 4));
+        const band = snapEngine._getSantaBand(w, h, sCopy.height, PX);
+        sCopy.baseY = clamp(this._santa.baseY * skySy, band.minY, band.maxY);
+        sCopy.renderY = sCopy.baseY;
+        snapEngine._santa = sCopy;
+        snapEngine._santaDust = this._santaDust.map((d) => ({
+          ...d,
+          x: d.x * sx,
+          y: clamp(d.y * skySy, band.minY, band.maxY + sCopy.height),
+        }));
+      }
+
+      // Ensure crisp vibrant 8-bit fireworks appear even if captured between auto-launches
+      if (snapEngine._particles.length < 28) {
+        const isTall = h > w;
+        const burstSpecs = isTall
+          ? [
+              { x: w * 0.24, y: h * 0.24, pattern: 'starburst', palette: PALETTE[1], scale: 1.5 },
+              { x: w * 0.76, y: h * 0.28, pattern: 'crown', palette: PALETTE[2], scale: 1.55 },
+              { x: w * 0.5, y: h * 0.54, pattern: 'ring', palette: PALETTE[0], scale: 1.45 },
+            ]
+          : [
+              { x: w * 0.19, y: h * 0.28, pattern: 'starburst', palette: PALETTE[1], scale: 1.55 },
+              { x: w * 0.81, y: h * 0.26, pattern: 'crown', palette: PALETTE[2], scale: 1.6 },
+            ];
+        for (const spec of burstSpecs) {
+          snapEngine._explodeRocket({
+            targetX: spec.x,
+            targetY: spec.y,
+            pattern: spec.pattern,
+            palette: spec.palette,
+            scale: spec.scale,
+          });
+        }
+        for (let step = 0; step < 11; step++) {
+          snapEngine._advanceSnapshotParticles(0.018);
+        }
+      }
+    }
+
+    snapEngine._confetti = this._confetti.map((c) => ({
+      ...c,
+      x: c.x * sx,
+      y: c.y * sy,
+    }));
+
+    snapEngine._render();
+    return offCanvas;
   }
 }
