@@ -11,6 +11,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="./css/style.css">
+  <link rel="stylesheet" href="./css/retention.css">
 </head>
 <body class="crt-active">
   <!-- Layer 0: Full-Viewport 8-Bit Pixel Night Sky & Fireworks -->
@@ -86,6 +87,43 @@
               title="Music Volume"
             >
           </div>
+        </div>
+
+        <div class="retention-hud-strip" role="group" aria-label="2027 Arcade shortcuts">
+          <button
+            type="button"
+            id="btn-hud-stars"
+            class="stars-pill"
+            aria-label="Open Town Customizer (stars)"
+            title="Town Customizer & Stars (G)"
+          >
+            <span aria-hidden="true">★</span>
+            <span id="hud-stars-count">30</span>
+          </button>
+
+          <button
+            type="button"
+            id="btn-hud-live"
+            class="live-pill is-offline"
+            aria-label="Open Global Sky and Wish Lanterns"
+            title="Live Global Sky & Wish Lanterns"
+          >
+            <span class="live-dot" aria-hidden="true"></span>
+            <span id="hud-live-count">1</span>
+          </button>
+
+          <button
+            type="button"
+            id="btn-arcade-hub"
+            class="btn-arcade-hub"
+            aria-expanded="false"
+            aria-controls="arcade-hub"
+            aria-label="Open 2027 Arcade Hub"
+            title="2027 Arcade Hub (G)"
+          >
+            <span aria-hidden="true">🎁</span>
+            <span id="hub-badge" class="hub-badge" hidden></span>
+          </button>
         </div>
 
         <button type="button" id="countdown-mini-pill" class="mini-float-pill countdown-mini-pill" hidden aria-label="Expand countdown">
@@ -319,6 +357,168 @@
       <span class="charge-seg"></span>
       <span class="charge-seg"></span>
       <span class="charge-seg"></span>
+    </div>
+  </div>
+
+  <!-- Floating Rhythm Combo HUD -->
+  <div id="rhythm-hud" class="rhythm-hud" hidden aria-hidden="true">
+    <span id="rhythm-combo-value" class="rhythm-combo-value">x0</span>
+    <span id="rhythm-combo-label" class="rhythm-combo-label">ON BEAT!</span>
+  </div>
+
+  <!-- 8-Bit Arcade Hub Modal / Drawer -->
+  <div id="arcade-hub-backdrop" class="arcade-hub-backdrop" hidden>
+    <section
+      id="arcade-hub"
+      class="arcade-hub-dialog"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="arcade-hub-title"
+    >
+      <header class="arcade-hub-header">
+        <h2 id="arcade-hub-title" class="arcade-hub-title">★ 2027 ARCADE HUB</h2>
+        <div class="arcade-hub-header-right">
+          <span class="arcade-hub-stars" aria-label="Star balance">
+            <span aria-hidden="true">★</span>
+            <span id="arcade-hub-stars-count">30</span>
+          </span>
+          <button
+            type="button"
+            id="btn-arcade-hub-close"
+            class="arcade-hub-close"
+            aria-label="Close 2027 Arcade Hub"
+          >
+            ✕
+          </button>
+        </div>
+      </header>
+
+      <div class="arcade-hub-tabs" role="tablist" aria-label="Arcade Hub sections">
+        <button
+          type="button"
+          id="tab-btn-advent"
+          class="arcade-tab-btn"
+          role="tab"
+          data-tab="advent"
+          aria-selected="true"
+          aria-controls="panel-advent"
+          tabindex="0"
+        >🎁 GIFTS</button>
+        <button
+          type="button"
+          id="tab-btn-passport"
+          class="arcade-tab-btn"
+          role="tab"
+          data-tab="passport"
+          aria-selected="false"
+          aria-controls="panel-passport"
+          tabindex="-1"
+        >🛂 PASSPORT</button>
+        <button
+          type="button"
+          id="tab-btn-town"
+          class="arcade-tab-btn"
+          role="tab"
+          data-tab="town"
+          aria-selected="false"
+          aria-controls="panel-town"
+          tabindex="-1"
+        >🏘 TOWN</button>
+        <button
+          type="button"
+          id="tab-btn-lanterns"
+          class="arcade-tab-btn"
+          role="tab"
+          data-tab="lanterns"
+          aria-selected="false"
+          aria-controls="panel-lanterns"
+          tabindex="-1"
+        >🏮 WISHES</button>
+        <button
+          type="button"
+          id="tab-btn-zones"
+          class="arcade-tab-btn"
+          role="tab"
+          data-tab="zones"
+          aria-selected="false"
+          aria-controls="panel-zones"
+          tabindex="-1"
+        >🌍 ZONES</button>
+        <button
+          type="button"
+          id="tab-btn-postcard"
+          class="arcade-tab-btn"
+          role="tab"
+          data-tab="postcard"
+          aria-selected="false"
+          aria-controls="panel-postcard"
+          tabindex="-1"
+        >📸 CARD</button>
+      </div>
+
+      <div class="arcade-hub-body">
+        <section
+          id="panel-advent"
+          class="arcade-tab-panel"
+          role="tabpanel"
+          aria-labelledby="tab-btn-advent"
+          tabindex="0"
+        ></section>
+
+        <section
+          id="panel-passport"
+          class="arcade-tab-panel"
+          role="tabpanel"
+          aria-labelledby="tab-btn-passport"
+          tabindex="0"
+          hidden
+        ></section>
+
+        <section
+          id="panel-town"
+          class="arcade-tab-panel"
+          role="tabpanel"
+          aria-labelledby="tab-btn-town"
+          tabindex="0"
+          hidden
+        ></section>
+
+        <section
+          id="panel-lanterns"
+          class="arcade-tab-panel"
+          role="tabpanel"
+          aria-labelledby="tab-btn-lanterns"
+          tabindex="0"
+          hidden
+        ></section>
+
+        <section
+          id="panel-zones"
+          class="arcade-tab-panel"
+          role="tabpanel"
+          aria-labelledby="tab-btn-zones"
+          tabindex="0"
+          hidden
+        ></section>
+
+        <section
+          id="panel-postcard"
+          class="arcade-tab-panel"
+          role="tabpanel"
+          aria-labelledby="tab-btn-postcard"
+          tabindex="0"
+          hidden
+        ></section>
+      </div>
+    </section>
+  </div>
+
+  <!-- Achievement / Reward Toast -->
+  <div id="retention-toast" class="retention-toast" role="status" aria-live="polite" hidden>
+    <span id="toast-icon" class="toast-icon" aria-hidden="true">★</span>
+    <div class="toast-body">
+      <span id="toast-title" class="toast-title"></span>
+      <span id="toast-sub" class="toast-sub"></span>
     </div>
   </div>
 

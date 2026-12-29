@@ -705,6 +705,11 @@ body.is-celebrating .stage-main {
   padding-top: calc(max(10px, env(safe-area-inset-top)) + 52px);
 }
 
+body:not(.is-celebrating) .stage-main {
+  padding-top: calc(max(14px, env(safe-area-inset-top)) + 42px);
+  padding-bottom: max(clamp(112px, 20dvh, 192px), env(safe-area-inset-bottom));
+}
+
 /* ==================== STREAMLINED COUNTDOWN MODE ==================== */
 .countdown-stage {
   pointer-events: none;
@@ -800,7 +805,7 @@ body.is-final-ten .btn-minimize-countdown {
   pointer-events: auto;
   position: relative;
   width: min(92vw, 920px);
-  height: clamp(190px, 36dvh, 320px);
+  height: clamp(180px, 31dvh, 290px);
   padding: clamp(8px, 1.4vw, 16px);
   touch-action: none;
   -webkit-touch-callout: none;
@@ -1273,6 +1278,11 @@ body.is-final-ten .countdown-frame {
     padding-top: calc(max(8px, env(safe-area-inset-top)) + 50px);
   }
 
+  body:not(.is-celebrating) .stage-main {
+    padding-top: calc(max(8px, env(safe-area-inset-top)) + 44px);
+    padding-bottom: max(clamp(136px, 24dvh, 210px), env(safe-area-inset-bottom));
+  }
+
   .countdown-stage {
     gap: 5px;
   }
@@ -1508,6 +1518,11 @@ body.is-final-ten .countdown-frame {
     padding-top: calc(max(6px, env(safe-area-inset-top)) + 48px);
   }
 
+  body:not(.is-celebrating) .stage-main {
+    padding-top: calc(max(6px, env(safe-area-inset-top)) + 30px);
+    padding-bottom: max(clamp(96px, 28dvh, 128px), env(safe-area-inset-bottom));
+  }
+
   .stage-main {
     padding:
       10px
@@ -1532,7 +1547,7 @@ body.is-final-ten .countdown-frame {
 
   .countdown-frame {
     width: min(calc(100% - 16px), 600px);
-    height: clamp(86px, 28dvh, 120px);
+    height: clamp(80px, 24dvh, 112px);
     padding: 4px 6px;
     background: rgba(8, 6, 26, 0.34);
     border: 2px solid rgba(0, 245, 255, 0.86);

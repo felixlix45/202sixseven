@@ -173,6 +173,51 @@ export const SIX_SEVEN_JOKES = [
   },
 ];
 
+export const SECRET_ADVENT_JOKES = [
+  {
+    id: 25,
+    tag: 'SECRET 6-7',
+    mood: 'hype',
+    setup: 'Santa checked his sleigh speedometer on Dec 31st...',
+    punchline: 'Mach 6... Mach 7... HO-HO-HYPERDRIVE!!',
+  },
+  {
+    id: 26,
+    tag: 'SECRET 6-7',
+    mood: 'shocked',
+    setup: 'Why did the elf hide gift #6 behind the giant tree?',
+    punchline: 'Because gift #7 had double fireworks inside!',
+  },
+  {
+    id: 27,
+    tag: 'SECRET 6-7',
+    mood: 'smirk',
+    setup: 'Snowman asked how many cocoa cups I want tonight:',
+    punchline: 'Just a chill... like 6-7 marshmallows deep!',
+  },
+  {
+    id: 28,
+    tag: 'SECRET 6-7',
+    mood: 'shades',
+    setup: 'Reindeer auditioned for the midnight countdown drop:',
+    punchline: 'Rhythm score? Solid 6-7 combo, zero misses!',
+  },
+  {
+    id: 29,
+    tag: 'SECRET 6-7',
+    mood: 'wink',
+    setup: 'Why did the clock tower bell wink at 11:59:59?',
+    punchline: 'It was about to drop the biggest 6->7 glow-up ever!',
+  },
+  {
+    id: 30,
+    tag: 'SECRET 6-7',
+    mood: 'laugh',
+    setup: 'My 2027 resolution to stop making 6-7 jokes:',
+    punchline: 'Chance of succeeding? Somewhere between 6 and 7%!',
+  },
+];
+
 const SETUP_CHAR_MS = 28;
 const PUNCHLINE_CHAR_MS = 24;
 const COMEDIC_BEAT_MS = 750;
@@ -180,6 +225,7 @@ const AUTO_ADVANCE_MS = 5500;
 
 export class JokeController {
   constructor({ onUpdate, onTypeTick, onPunchline, onMoodChange } = {}) {
+    this._secretUnlocked = false;
     this._jokes = SIX_SEVEN_JOKES;
     this._onUpdate = typeof onUpdate === 'function' ? onUpdate : null;
     this._onTypeTick = typeof onTypeTick === 'function' ? onTypeTick : null;
@@ -254,6 +300,25 @@ export class JokeController {
       }
     } else if (this._running && this._phase === 'punchline' && !this._isTyping) {
       this._scheduleAutoAdvance();
+    }
+
+    this._emitUpdate();
+  }
+
+  setSecretJokesUnlocked(unlocked) {
+    const nextUnlocked = Boolean(unlocked);
+    if (this._secretUnlocked === nextUnlocked) return;
+    this._secretUnlocked = nextUnlocked;
+    this._jokes = nextUnlocked
+      ? [...SIX_SEVEN_JOKES, ...SECRET_ADVENT_JOKES]
+      : SIX_SEVEN_JOKES;
+
+    if (this._index >= this._jokes.length) {
+      this._index = 0;
+      if (this._running) {
+        this._playCurrentJoke();
+        return;
+      }
     }
 
     this._emitUpdate();

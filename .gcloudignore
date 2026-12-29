@@ -1,5 +1,6 @@
 .git/
 .gitignore
+.data/
 .env*
 *.map
 *.d.ts

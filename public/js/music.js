@@ -704,6 +704,86 @@ export const TRACKS = [
   },
 ];
 
+// =============================================================================
+// 8. 6-7 MIDNIGHT HYPERDRIVE (BONUS) — E Minor / G Major, 4/4, 152 BPM — 16 bars
+// =============================================================================
+function buildSixSevenHyperdrive() {
+  const leadBars = [
+    // A section: Driving neon octave hook (4 bars)
+    [['E5', 0.5], ['G5', 0.5], ['B5', 0.5], ['E6', 0.5], ['D6', 0.5], ['B5', 0.5], ['G5', 0.5], ['B5', 0.5]],
+    [['C6', 0.5], ['G5', 0.5], ['E5', 0.5], ['G5', 0.5], ['C6', 1], ['E6', 0.5], ['D6', 0.5]],
+    [['D6', 0.5], ['A5', 0.5], ['F#5', 0.5], ['A5', 0.5], ['D6', 0.5], ['F#6', 0.5], ['E6', 0.5], ['D6', 0.5]],
+    [['B5', 0.5], ['D6', 0.5], ['G6', 0.5], ['D6', 0.5], ['B5', 1], ['G5', 0.5], ['F#5', 0.5]],
+    // A' lift: Ascending turbo call-and-response (4 bars)
+    [['E5', 0.5], ['B5', 0.5], ['E6', 0.5], ['B5', 0.5], ['G6', 1], ['F#6', 0.5], ['E6', 0.5]],
+    [['C6', 0.5], ['E6', 0.5], ['G6', 0.5], ['E6', 0.5], ['C6', 0.5], ['B5', 0.5], ['A5', 0.5], ['G5', 0.5]],
+    [['A5', 0.5], ['C6', 0.5], ['E6', 0.5], ['A6', 0.5], ['G6', 0.5], ['F#6', 0.5], ['E6', 0.5], ['D6', 0.5]],
+    [['B5', 0.5], ['D#6', 0.5], ['F#6', 0.5], ['D#6', 0.5], ['B5', 1], ['F#6', 1]],
+    // B section: Playful "6-7!" hyper-syncopated jump riff (4 bars)
+    [['E6', 0.5], ['-', 0.25], ['F#6', 0.25], ['G6', 0.5], ['E6', 0.5], ['B5', 0.5], ['D6', 0.5], ['E6', 0.5], ['G6', 0.5]],
+    [['F#6', 0.5], ['-', 0.25], ['E6', 0.25], ['D6', 0.5], ['A5', 0.5], ['D6', 0.5], ['E6', 0.5], ['F#6', 0.5], ['A6', 0.5]],
+    [['G6', 0.5], ['E6', 0.5], ['C6', 0.5], ['E6', 0.5], ['G6', 0.5], ['F#6', 0.5], ['E6', 0.5], ['C6', 0.5]],
+    [['D6', 0.5], ['B5', 0.5], ['G5', 0.5], ['B5', 0.5], ['D6', 1], ['G6', 1]],
+    // C section: Midnight fireworks climax turnaround (4 bars)
+    [['E6', 0.5], ['F#6', 0.5], ['G6', 0.5], ['B6', 0.5], ['A6', 0.5], ['G6', 0.5], ['F#6', 0.5], ['E6', 0.5]],
+    [['C6', 0.5], ['D6', 0.5], ['E6', 0.5], ['G6', 0.5], ['F#6', 0.5], ['E6', 0.5], ['D6', 0.5], ['C6', 0.5]],
+    [['B5', 0.5], ['D6', 0.5], ['F#6', 0.5], ['A6', 0.5], ['G6', 0.5], ['F#6', 0.5], ['D#6', 0.5], ['B5', 0.5]],
+    [['E6', 0.5], ['B5', 0.5], ['G5', 0.5], ['B5', 0.5], ['E6', 2]],
+  ];
+
+  const chords = [
+    ['E4', 'G4', 'B4'], ['C4', 'E4', 'G4'], ['D4', 'F#4', 'A4'], ['G4', 'B4', 'D5'],
+    ['E4', 'G4', 'B4'], ['C4', 'E4', 'G4'], ['A4', 'C5', 'E5'], ['B3', 'D#4', 'F#4'],
+    ['E4', 'G4', 'B4'], ['D4', 'F#4', 'A4'], ['C4', 'E4', 'G4'], ['G4', 'B4', 'D5'],
+    ['E4', 'G4', 'B4'], ['C4', 'E4', 'G4'], ['B3', 'D#4', 'F#4'], ['E4', 'G4', 'B4'],
+  ];
+
+  const bassRoots = [
+    'E2', 'C3', 'D3', 'G2',
+    'E2', 'C3', 'A2', 'B2',
+    'E2', 'D3', 'C3', 'G2',
+    'E2', 'C3', 'B2', 'E2',
+  ];
+  const bass = bassRoots.flatMap((r, i) => {
+    const m = noteToMidi(r);
+    return [
+      { beat: i * 4 + 0, midi: m, dur: 0.42 },
+      { beat: i * 4 + 0.5, midi: m + 12, dur: 0.36 },
+      { beat: i * 4 + 1, midi: m, dur: 0.42 },
+      { beat: i * 4 + 1.5, midi: m + 12, dur: 0.36 },
+      { beat: i * 4 + 2, midi: m + 7, dur: 0.42 },
+      { beat: i * 4 + 2.5, midi: m + 12, dur: 0.36 },
+      { beat: i * 4 + 3, midi: m + 7, dur: 0.42 },
+      { beat: i * 4 + 3.5, midi: m + 10, dur: 0.36 },
+    ];
+  });
+
+  return {
+    totalBeats: leadBars.length * 4,
+    lead: seqBars(leadBars, 4),
+    harmony: makeArpBars(chords, 4, 0.25),
+    bass,
+    drums: makeStandardDrums(leadBars.length, 'arcade'),
+    leadType: 'square',
+    leadVol: 0.14,
+    harmVol: 0.045,
+    bassVol: 0.18,
+    drumVol: 0.1,
+  };
+}
+
+export const BONUS_TRACK = {
+  id: 'six-seven-hyperdrive',
+  title: '6-7 Midnight Hyperdrive (Bonus)',
+  shortTitle: '6-7 HYPERDRIVE',
+  theme: 'BONUS',
+  bpm: 152,
+  beatsPerBar: 4,
+  loopsPerCycle: 1,
+  bonus: true,
+  build: buildSixSevenHyperdrive,
+};
+
 // Keep seq helper used/verified cleanly if needed
 export { seq };
 
@@ -712,6 +792,7 @@ export class ChiptunePlayer {
     this._audio = audio;
     this._onStateChange = typeof onStateChange === 'function' ? onStateChange : null;
 
+    this._bonusUnlocked = false;
     this._tracks = TRACKS;
     this._trackIndex = 0;
     this._playing = false;
@@ -756,6 +837,64 @@ export class ChiptunePlayer {
     }
   }
 
+  setBonusTrackUnlocked(unlocked) {
+    const nextUnlocked = Boolean(unlocked);
+    if (this._bonusUnlocked === nextUnlocked) return this.getState();
+
+    this._bonusUnlocked = nextUnlocked;
+    this._tracks = nextUnlocked ? [...TRACKS, BONUS_TRACK] : TRACKS;
+
+    if (this._trackIndex >= this._tracks.length) {
+      this._stopActiveNodes();
+      this._loadTrackData(0);
+      const ctx = this._audio && this._audio.getContext();
+      if (this._playing && ctx) {
+        this._nextNoteTime = ctx.currentTime + 0.06;
+      }
+    }
+
+    this._emitChange();
+    return this.getState();
+  }
+
+  getBeatInfo() {
+    const fallbackBpm = this._data?.bpm || this._tracks[this._trackIndex]?.bpm || 120;
+    const ctx = this._audio && this._audio.getContext();
+    const playing = Boolean(
+      this._playing &&
+        !this._pausedByVisibility &&
+        ctx &&
+        ctx.state === 'running' &&
+        this._data &&
+        Number.isFinite(this._data.bpm) &&
+        this._data.bpm > 0
+    );
+
+    if (!playing) {
+      return {
+        playing: false,
+        bpm: fallbackBpm,
+        beatPhase: 0,
+        distToBeatSec: Infinity,
+        onBeat: false,
+      };
+    }
+
+    const bpm = this._data.bpm;
+    const secPerBeat = 60 / bpm;
+    const currentBeat = this._nextBeat + (ctx.currentTime - this._nextNoteTime) / secPerBeat;
+    const beatPhase = ((currentBeat % 1) + 1) % 1;
+    const distToBeatSec = Math.min(beatPhase, 1 - beatPhase) * secPerBeat;
+
+    return {
+      playing: true,
+      bpm,
+      beatPhase,
+      distToBeatSec,
+      onBeat: distToBeatSec <= 0.19,
+    };
+  }
+
   getTracks() {
     return this._tracks.map((t, index) => ({
       index,
@@ -765,6 +904,7 @@ export class ChiptunePlayer {
       theme: t.theme,
       bpm: t.bpm,
       beatsPerBar: t.beatsPerBar,
+      bonus: Boolean(t.bonus),
     }));
   }
 
@@ -789,11 +929,13 @@ export class ChiptunePlayer {
         shortTitle: track.shortTitle,
         theme: track.theme,
         bpm: track.bpm,
+        bonus: Boolean(track.bonus),
       },
       total: this._tracks.length,
       volume: this._audio ? this._audio.getBgmVolume() : 0.45,
       userPaused: this._userPaused,
       autoCycle: this._autoCycle,
+      bonusUnlocked: this._bonusUnlocked,
       audioRunning,
       audioState,
     };

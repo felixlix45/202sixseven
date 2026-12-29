@@ -1407,4 +1407,347 @@ export class RetroAudio {
       q: 0.9,
     });
   }
+
+  /**
+   * Bright ascending 4-note 8-bit achievement / stamp fanfare.
+   */
+  playAchievementChime() {
+    if (!this._canPlay()) return;
+    const now = this._ctx.currentTime + 0.006;
+
+    const melody = [
+      [79, 0.0, 0.085, 0.13], // G5
+      [83, 0.075, 0.085, 0.135], // B5
+      [86, 0.15, 0.095, 0.145], // D6
+      [91, 0.23, 0.34, 0.16], // G6
+    ];
+    for (const [midi, off, dur, vol] of melody) {
+      this._playTone({
+        type: 'square',
+        freq: midiToFreq(midi),
+        startTime: now + off,
+        duration: dur,
+        volume: vol,
+        attack: 0.002,
+        detune: off >= 0.2 ? 5 : 0,
+      });
+      this._playTone({
+        type: 'triangle',
+        freq: midiToFreq(midi - 12),
+        startTime: now + off,
+        duration: dur * 0.92,
+        volume: vol * 0.68,
+        attack: 0.003,
+      });
+    }
+
+    this._playNoise({
+      startTime: now + 0.22,
+      duration: 0.2,
+      volume: 0.075,
+      filterType: 'highpass',
+      filterFreq: 5000,
+      endFilterFreq: 3400,
+      q: 1.3,
+    });
+  }
+
+  /**
+   * Snappy wrapping-paper tear followed by a rising 8-bit Advent treasure chime.
+   */
+  playGiftUnwrap() {
+    if (!this._canPlay()) return;
+    const now = this._ctx.currentTime + 0.004;
+
+    // Paper tear swoosh
+    this._playNoise({
+      startTime: now,
+      duration: 0.14,
+      volume: 0.14,
+      attack: 0.008,
+      filterType: 'bandpass',
+      filterFreq: 1600,
+      endFilterFreq: 4200,
+      q: 1.4,
+    });
+    this._playNoise({
+      startTime: now + 0.09,
+      duration: 0.11,
+      volume: 0.1,
+      attack: 0.004,
+      filterType: 'highpass',
+      filterFreq: 3800,
+      endFilterFreq: 2400,
+      q: 1.0,
+    });
+
+    // Magical rising reward triad
+    const notes = [72, 76, 79, 83, 84]; // C5 E5 G5 B5 C6
+    notes.forEach((midi, i) => {
+      const last = i === notes.length - 1;
+      this._playTone({
+        type: 'square',
+        freq: midiToFreq(midi),
+        startTime: now + 0.13 + i * 0.058,
+        duration: last ? 0.3 : 0.085,
+        volume: last ? 0.15 : 0.11,
+        attack: 0.002,
+        detune: i % 2 === 0 ? 4 : -4,
+      });
+    });
+
+    this._playTone({
+      type: 'triangle',
+      freq: midiToFreq(60),
+      endFreq: midiToFreq(72),
+      startTime: now + 0.13,
+      duration: 0.32,
+      volume: 0.15,
+      attack: 0.006,
+    });
+  }
+
+  /**
+   * Joyful double-coin arcade pop for catching a parachuting Santa gift.
+   */
+  playGiftCatch() {
+    if (!this._canPlay()) return;
+    const now = this._ctx.currentTime + 0.004;
+
+    this._playTone({
+      type: 'square',
+      freq: midiToFreq(88), // E6
+      startTime: now,
+      duration: 0.065,
+      volume: 0.15,
+      attack: 0.002,
+    });
+    this._playTone({
+      type: 'square',
+      freq: midiToFreq(93), // A6
+      startTime: now + 0.062,
+      duration: 0.2,
+      volume: 0.16,
+      attack: 0.002,
+      detune: 5,
+    });
+    this._playTone({
+      type: 'triangle',
+      freq: midiToFreq(76), // E5
+      endFreq: midiToFreq(81), // A5
+      startTime: now + 0.02,
+      duration: 0.16,
+      volume: 0.15,
+      attack: 0.003,
+    });
+    this._playNoise({
+      startTime: now + 0.065,
+      duration: 0.11,
+      volume: 0.07,
+      filterType: 'highpass',
+      filterFreq: 5200,
+      q: 1.5,
+    });
+  }
+
+  /**
+   * Pitch-escalating rhythm combo ping (brighter & fuller on combo milestones).
+   */
+  playComboHit(combo = 1) {
+    if (!this._canPlay()) return;
+    const c = Number.isFinite(combo) ? Math.max(1, Math.floor(combo)) : 1;
+    const now = this._ctx.currentTime + 0.002;
+
+    // Bright C major pentatonic climb capped softly so long combos stay pleasant
+    const scale = [72, 74, 76, 79, 81, 84, 86, 88, 91, 93, 96];
+    const midi = scale[Math.min(scale.length - 1, c - 1)];
+    const isMilestone = c === 6 || c === 7 || c === 15 || c === 30 || c === 67;
+
+    this._playTone({
+      type: 'square',
+      freq: midiToFreq(midi),
+      startTime: now,
+      duration: isMilestone ? 0.16 : 0.075,
+      volume: isMilestone ? 0.145 : 0.105,
+      attack: 0.002,
+    });
+    this._playTone({
+      type: 'triangle',
+      freq: midiToFreq(midi - 12),
+      startTime: now,
+      duration: isMilestone ? 0.15 : 0.07,
+      volume: 0.11,
+      attack: 0.003,
+    });
+
+    if (isMilestone) {
+      this._playTone({
+        type: 'square',
+        freq: midiToFreq(Math.min(100, midi + 4)),
+        startTime: now + 0.045,
+        duration: 0.18,
+        volume: 0.11,
+        attack: 0.002,
+        detune: 6,
+      });
+      this._playTone({
+        type: 'square',
+        freq: midiToFreq(Math.min(103, midi + 7)),
+        startTime: now + 0.09,
+        duration: 0.22,
+        volume: 0.11,
+        attack: 0.002,
+        detune: -5,
+      });
+      this._playNoise({
+        startTime: now + 0.06,
+        duration: 0.15,
+        volume: 0.075,
+        filterType: 'highpass',
+        filterFreq: 4800,
+        q: 1.4,
+      });
+    }
+  }
+
+  /**
+   * Nostalgic 2-blast Holiday Express steam train whistle + soft steam chuff.
+   */
+  playTrainWhistle() {
+    if (!this._canPlay()) return;
+    const now = this._ctx.currentTime + 0.006;
+
+    const chord = [65, 69, 72]; // F4 - A4 - C5 warm train chord
+    const blasts = [
+      { off: 0.0, dur: 0.2 },
+      { off: 0.25, dur: 0.34 },
+    ];
+    for (const blast of blasts) {
+      chord.forEach((midi, idx) => {
+        this._playTone({
+          type: idx === 1 ? 'triangle' : 'square',
+          freq: midiToFreq(midi),
+          endFreq: midiToFreq(midi) * 0.985,
+          startTime: now + blast.off,
+          duration: blast.dur,
+          volume: idx === 0 ? 0.08 : idx === 1 ? 0.1 : 0.06,
+          attack: 0.018,
+          detune: idx === 2 ? 7 : idx === 0 ? -5 : 0,
+        });
+      });
+    }
+
+    // Soft steam puff noise
+    this._playNoise({
+      startTime: now + 0.02,
+      duration: 0.18,
+      volume: 0.065,
+      attack: 0.02,
+      filterType: 'bandpass',
+      filterFreq: 1900,
+      endFilterFreq: 1100,
+      q: 1.1,
+    });
+    this._playNoise({
+      startTime: now + 0.32,
+      duration: 0.26,
+      volume: 0.07,
+      attack: 0.025,
+      filterType: 'bandpass',
+      filterFreq: 2100,
+      endFilterFreq: 950,
+      q: 1.0,
+    });
+  }
+
+  /**
+   * Airy rising shimmer chime as a 2027 wish lantern floats skyward.
+   */
+  playLanternRelease() {
+    if (!this._canPlay()) return;
+    const now = this._ctx.currentTime + 0.006;
+
+    this._playTone({
+      type: 'triangle',
+      freq: midiToFreq(55), // G3
+      endFreq: midiToFreq(79), // G5
+      startTime: now,
+      duration: 0.52,
+      volume: 0.11,
+      attack: 0.05,
+    });
+
+    const chime = [76, 79, 84, 88]; // E5 G5 C6 E6
+    chime.forEach((midi, i) => {
+      this._playTone({
+        type: 'triangle',
+        freq: midiToFreq(midi),
+        startTime: now + 0.08 + i * 0.09,
+        duration: 0.36,
+        volume: 0.085,
+        attack: 0.012,
+        detune: i % 2 === 0 ? 4 : -4,
+      });
+    });
+
+    this._playNoise({
+      startTime: now,
+      duration: 0.45,
+      volume: 0.045,
+      attack: 0.08,
+      filterType: 'bandpass',
+      filterFreq: 1600,
+      endFilterFreq: 3600,
+      q: 1.8,
+    });
+  }
+
+  /**
+   * Crisp retro camera shutter click + tiny Polaroid chime ping for postcard captures.
+   */
+  playSnapshotShutter() {
+    if (!this._canPlay()) return;
+    const now = this._ctx.currentTime + 0.003;
+
+    // Two-stage mechanical shutter click
+    this._playNoise({
+      startTime: now,
+      duration: 0.045,
+      volume: 0.18,
+      attack: 0.002,
+      filterType: 'bandpass',
+      filterFreq: 2800,
+      endFilterFreq: 1200,
+      q: 1.5,
+    });
+    this._playNoise({
+      startTime: now + 0.06,
+      duration: 0.055,
+      volume: 0.14,
+      attack: 0.002,
+      filterType: 'highpass',
+      filterFreq: 2400,
+      endFilterFreq: 1500,
+      q: 1.2,
+    });
+    this._playTone({
+      type: 'triangle',
+      freq: 1180,
+      endFreq: 420,
+      startTime: now,
+      duration: 0.035,
+      volume: 0.11,
+      attack: 0.001,
+    });
+
+    // Subtle confirm flash ping
+    this._playTone({
+      type: 'square',
+      freq: midiToFreq(88), // E6
+      startTime: now + 0.14,
+      duration: 0.11,
+      volume: 0.075,
+      attack: 0.002,
+    });
+  }
 }

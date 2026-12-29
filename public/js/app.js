@@ -4,6 +4,9 @@ import { JokeController } from './jokes.js';
 import { RetroAudio } from './audio.js';
 import { ChiptunePlayer } from './music.js';
 import { SkyCameraController } from './sky-sensor.js';
+import { RetentionStore } from './retention-store.js';
+import { GlobalSkyClient } from './global-sky.js';
+import { RetentionHubController } from './retention-hub.js';
 
 const SYNC_INTERVAL_MS = 30_000;
 const FALLBACK_TARGET_UTC_MS = Date.UTC(2027, 0, 1, 0, 0, 0);
@@ -93,11 +96,28 @@ const chargeTierEl = document.getElementById('charge-tier');
 const chargeMultEl = document.getElementById('charge-mult');
 const chargeSegEls = Array.from(chargeHudEl.querySelectorAll('.charge-seg'));
 
+const rhythmHudEl = document.getElementById('rhythm-hud');
+const rhythmComboValueEl = document.getElementById('rhythm-combo-value');
+const rhythmComboLabelEl = document.getElementById('rhythm-combo-label');
+
 const CHARGE_SHOW_DELAY_MS = 120;
 const CHARGE_TAP_MAX_MS = 130;
 const CHARGE_FULL_DURATION_MS = 1480;
 const PAN_THRESHOLD_PX = 10;
 const MAX_CHARGE_PATTERNS = ['six', 'starburst', 'seven', 'heart'];
+const PASSPORT_TOWN_TYPES = new Set([
+  'tree',
+  'bell',
+  'banner',
+  'snowman',
+  'villager',
+  'wheel',
+  'bridge',
+  'market',
+  'pagoda',
+  'lighthouse',
+]);
+const SNOWBALL_TOAST_MILESTONES = new Set([3, 5, 7]);
 
 // Application State
 const state = {
@@ -138,6 +158,20 @@ const state = {
   punchlineToggle: false,
   maxPatternIndex: 0,
   autoPlay: true,
+
+  // Retention / Arcade state caches
+  unlockAllAdvent: false,
+  rhythmCombo: 0,
+  rhythmHudTimer: null,
+  snowballResetTimer: null,
+  lastCountdownText: '',
+  lastTrackCount: 7,
+  lastSyncedWeather: null,
+  lastSyncedPropsKey: '',
+  lastSyncedHatsKey: '',
+  lastSyncedVillagerKey: '',
+  lastSyncedSecretJokes: null,
+  lastSyncedBonusTrack: null,
 };
 
 const chargeState = {
@@ -267,6 +301,9 @@ function setMusicPopoverOpen(open, { restoreFocus = false } = {}) {
   if (state.musicPopoverOpen && state.menuOpen) {
     setMenuOpen(false);
   }
+  if (state.musicPopoverOpen && hub && hub.isOpen()) {
+    hub.close({ restoreFocus: false });
+  }
   if (!state.musicPopoverOpen && restoreFocus && btnMusicListEl) {
     btnMusicListEl.focus();
   }
@@ -289,6 +326,9 @@ function setMenuOpen(open, { restoreFocus = false } = {}) {
   btnMenuEl.classList.toggle('is-open', state.menuOpen);
   if (state.menuOpen && state.musicPopoverOpen) {
     setMusicPopoverOpen(false);
+  }
+  if (state.menuOpen && hub && hub.isOpen()) {
+    hub.close({ restoreFocus: false });
   }
   if (!state.menuOpen && restoreFocus) {
     btnMenuEl.focus();
@@ -335,6 +375,56 @@ async function syncServerTime() {
 
 // Instantiate Engines
 const audio = new RetroAudio();
+const store = new RetentionStore();
+let globalSky = null;
+let hub = null;
+
+function recordPassportStamp(id) {
+  const res = store.recordStamp(id);
+  if (!res || !res.newlyEarned || !res.stamp) return res;
+
+  audio.playAchievementChime();
+  const count = store.getState().earnedStamps.length;
+  if (hub) {
+    hub.showToast({
+      icon: res.stamp.icon || '🛂',
+      title: `STAMP: ${res.stamp.title}`,
+      sub: `+${res.starsAwarded}★ (${count}/12 Passport)`,
+    });
+  }
+  announce(`Passport stamp earned: ${res.stamp.title}! Plus ${res.starsAwarded} stars.`);
+
+  if (res.completedAll) {
+    fireworks.launchSalvo(6);
+    if (hub) {
+      hub.showToast(
+        {
+          icon: '👑',
+          title: '★ PASSPORT 12/12 COMPLETE! ★',
+          sub: 'Golden Finale weather is now FREE in Town!',
+        },
+        4800
+      );
+    }
+    announce('Explorer Passport complete! Golden Rainbow Finale weather is now free!');
+  }
+  return res;
+}
+
+function recordZoneCelebratedIfDue(tzKey) {
+  const res = store.recordMidnightZone(tzKey);
+  if (!res || !res.newlyEarned || !res.zone) return res;
+  audio.playAchievementChime();
+  if (hub) {
+    hub.showToast({
+      icon: '🌍',
+      title: `${res.zone.city} 2027 BADGE!`,
+      sub: `+${res.starsAwarded}★ (${res.totalCelebrated}/5 cities)`,
+    });
+  }
+  announce(`Collected ${res.zone.city} 2027 Midnight Badge! Plus ${res.starsAwarded} stars.`);
+  return res;
+}
 
 const fireworks = new FireworksEngine(fireworksCanvas, {
   onExplode: (scale) => {
@@ -347,6 +437,13 @@ const fireworks = new FireworksEngine(fireworksCanvas, {
     audio.playRocketLaunch(scale, duration);
   },
   onTownInteract: ({ type } = {}) => {
+    if (type === 'advent_gift') {
+      if (hub) {
+        hub.claimNextReadyAdvent();
+      }
+      return;
+    }
+
     if (type === 'tree') {
       audio.playTownBell();
       announce('Giant Christmas tree lit up! Merry Christmas!');
@@ -361,6 +458,18 @@ const fireworks = new FireworksEngine(fireworksCanvas, {
     } else if (type === 'villager') {
       audio.playTownCheer();
       announce('Town carolers and villagers cheered!');
+    } else if (type === 'custom_villager') {
+      audio.playTownCheer();
+      announce('Your custom VIP villager cheered for 2027!');
+    } else if (type === 'cocoa_stand') {
+      audio.playTownCheer();
+      announce('Hot cocoa stand serving warm mugs!');
+    } else if (type === 'ice_rink') {
+      audio.playTownCheer();
+      announce('Skaters did a dizzy ice spin!');
+    } else if (type === 'pixel_train') {
+      audio.playTrainWhistle();
+      announce('Holiday Express blew its whistle! Choo choo!');
     } else if (type === 'banner') {
       audio.playTownCheer();
       announce('Hello 2027 festive fireworks salvo!');
@@ -379,6 +488,66 @@ const fireworks = new FireworksEngine(fireworksCanvas, {
     } else if (type === 'lighthouse') {
       audio.playTownBell();
       announce('North Pole lighthouse beacon flashed!');
+    }
+
+    if (PASSPORT_TOWN_TYPES.has(type)) {
+      recordPassportStamp(type);
+    }
+  },
+  onGiftCatch: () => {
+    const res = store.recordSantaGiftCatch();
+    audio.playGiftCatch();
+    if (hub) {
+      hub.showToast({
+        icon: '🎁',
+        title: 'SANTA GIFT CAUGHT!',
+        sub: `+${res.starsAwarded}★ (${res.count} caught)`,
+      });
+    }
+    announce(`Caught Santa's parachute gift! Plus ${res.starsAwarded} stars.`);
+  },
+  onSnowballHit: ({ x, y } = {}) => {
+    const res = store.recordSnowballHit();
+    if (state.snowballResetTimer) {
+      clearTimeout(state.snowballResetTimer);
+    }
+    state.snowballResetTimer = setTimeout(() => {
+      state.snowballResetTimer = null;
+      store.resetSnowballStreak();
+    }, 6000);
+
+    if (res.streak >= 2 && Number.isFinite(x) && Number.isFinite(y)) {
+      fireworks.spawnTownFeedback(
+        `SNOWBALL x${res.streak}!`,
+        x,
+        y - 24,
+        res.streak >= 7 ? '#ffe600' : '#00f5ff'
+      );
+    }
+    if (SNOWBALL_TOAST_MILESTONES.has(res.streak) || (res.streak >= 10 && res.streak % 5 === 0)) {
+      audio.playAchievementChime();
+      if (hub) {
+        hub.showToast({
+          icon: '⛄',
+          title: `SNOWBALL STREAK x${res.streak}!`,
+          sub: `+${res.starsAwarded}★ bonus earned!`,
+        });
+      }
+      announce(`Snowball streak ${res.streak}! Plus ${res.starsAwarded} bonus stars.`);
+    }
+  },
+  onLanternRead: (lantern) => {
+    const res = store.recordLanternRead();
+    audio.playTownBell();
+    if (hub) {
+      hub.showToast({
+        icon: '🏮',
+        title: `WISH READ +${res.starsAwarded}★`,
+        sub: lantern && lantern.name ? `From ${lantern.name}` : '2027 Wish Lantern',
+      });
+    }
+    if (lantern && lantern.wish) {
+      announce(`Wish from ${lantern.name || 'Stargazer'}: ${lantern.wish}`);
     }
   },
 });
@@ -897,10 +1066,15 @@ function exitSkyViewUI() {
 }
 
 function pickLaunchPattern(scale) {
+  const unlocked = store.getUnlockedPatterns();
   if (scale >= 2.6) {
-    const pattern = MAX_CHARGE_PATTERNS[state.maxPatternIndex % MAX_CHARGE_PATTERNS.length];
+    const pool = unlocked.length > 0 ? [...MAX_CHARGE_PATTERNS, ...unlocked] : MAX_CHARGE_PATTERNS;
+    const pattern = pool[state.maxPatternIndex % pool.length];
     state.maxPatternIndex += 1;
     return pattern;
+  }
+  if (unlocked.length > 0 && Math.random() < 0.36) {
+    return unlocked[Math.floor(Math.random() * unlocked.length)];
   }
   if (state.isCelebrating && Math.random() < 0.35) {
     return Math.random() < 0.5 ? 'six' : 'seven';
@@ -1041,6 +1215,7 @@ function enterCelebration() {
     revealAndStartJokes();
   }, 4300);
 
+  recordZoneCelebratedIfDue(state.tzKey);
   announce('Happy New Year 2027! The 8-bit six-seven celebration has begun!');
 }
 
@@ -1119,6 +1294,272 @@ function stopPreviewMode() {
   }
 }
 
+function isMusicAudiblyPlaying() {
+  if (!music) return false;
+  const ms = music.getState();
+  return Boolean(ms && ms.playing && ms.audioRunning && !audio.isMuted());
+}
+
+function hideRhythmHud() {
+  if (state.rhythmHudTimer) {
+    clearTimeout(state.rhythmHudTimer);
+    state.rhythmHudTimer = null;
+  }
+  if (!rhythmHudEl) return;
+  rhythmHudEl.hidden = true;
+  rhythmHudEl.classList.remove('is-on-beat', 'is-six-seven', 'is-fever');
+}
+
+function updateRhythmHud(combo, onBeat, graced = false) {
+  if (!rhythmHudEl) return;
+  if (state.rhythmHudTimer) {
+    clearTimeout(state.rhythmHudTimer);
+    state.rhythmHudTimer = null;
+  }
+
+  rhythmHudEl.hidden = false;
+  rhythmHudEl.classList.toggle('is-on-beat', Boolean(onBeat));
+  rhythmHudEl.classList.toggle('is-six-seven', combo === 6 || combo === 7);
+  rhythmHudEl.classList.toggle('is-fever', combo >= 6);
+
+  if (rhythmComboValueEl) {
+    rhythmComboValueEl.textContent = `x${combo}`;
+  }
+  if (rhythmComboLabelEl) {
+    if (combo === 67) {
+      rhythmComboLabelEl.textContent = '★ 67 FEVER! ★';
+    } else if (combo === 6 || combo === 7) {
+      rhythmComboLabelEl.textContent = 'SIX-SEVEN!';
+    } else if (graced) {
+      rhythmComboLabelEl.textContent = 'HOLD BEAT!';
+    } else if (combo >= 6) {
+      rhythmComboLabelEl.textContent = 'FEVER!';
+    } else {
+      rhythmComboLabelEl.textContent = 'ON BEAT!';
+    }
+  }
+
+  state.rhythmHudTimer = setTimeout(() => {
+    hideRhythmHud();
+  }, 3200);
+}
+
+function syncRetentionState(snapshot = store.getState(), { force = false } = {}) {
+  state.rhythmCombo = snapshot.stats ? snapshot.stats.rhythmCombo : 0;
+
+  if (force || state.lastSyncedWeather !== snapshot.weather) {
+    state.lastSyncedWeather = snapshot.weather;
+    fireworks.setWeather(snapshot.weather);
+  }
+
+  const propsKey = JSON.stringify(snapshot.activeProps);
+  if (force || state.lastSyncedPropsKey !== propsKey) {
+    state.lastSyncedPropsKey = propsKey;
+    fireworks.setTownUpgrades(snapshot.activeProps);
+  }
+
+  const hats = store.getUnlockedHats();
+  const hatsKey = hats.join(',');
+  if (force || state.lastSyncedHatsKey !== hatsKey) {
+    state.lastSyncedHatsKey = hatsKey;
+    fireworks.setUnlockedHats(hats);
+  }
+
+  const villagerKey = JSON.stringify(snapshot.customVillager);
+  if (force || state.lastSyncedVillagerKey !== villagerKey) {
+    state.lastSyncedVillagerKey = villagerKey;
+    fireworks.setCustomVillager(snapshot.customVillager);
+  }
+
+  const adventOverview = store.getAdventOverview(getRealServerNowMs(), state.unlockAllAdvent);
+  fireworks.setHasUnclaimedAdvent(adventOverview.readyCount > 0);
+
+  const secretJokesUnlocked = store.hasSecretJokes();
+  if (force || state.lastSyncedSecretJokes !== secretJokesUnlocked) {
+    state.lastSyncedSecretJokes = secretJokesUnlocked;
+    jokes.setSecretJokesUnlocked(secretJokesUnlocked);
+  }
+
+  const bonusTrackUnlocked = store.hasBonusTrack();
+  if (music && (force || state.lastSyncedBonusTrack !== bonusTrackUnlocked)) {
+    state.lastSyncedBonusTrack = bonusTrackUnlocked;
+    music.setBonusTrackUnlocked(bonusTrackUnlocked);
+    const totalTracks = music.getTracks().length;
+    if (totalTracks !== state.lastTrackCount || force) {
+      state.lastTrackCount = totalTracks;
+      renderMusicTrackList();
+      updateMusicUI(music.getState());
+    }
+  }
+}
+
+function applyTimezone(tzKey) {
+  const key = String(tzKey);
+  const previousRemaining = getTargetMidnightMs() - getSyncedServerNowMs();
+  state.tzKey = key;
+  state.tzOffsetMinutes =
+    key === 'local' ? getLocalOffsetMinutes() : Number(key) || 0;
+
+  if (tzSelectEl && tzSelectEl.value !== key) {
+    const hasOption = Array.from(tzSelectEl.options).some((opt) => opt.value === key);
+    if (hasOption) {
+      tzSelectEl.value = key;
+    }
+  }
+
+  if (state.previewMode) {
+    state.previewStartVirtualMs = getTargetMidnightMs() - previousRemaining;
+    state.previewPerfStart = performance.now();
+  }
+
+  state.lastClockSecond = null;
+  updateTargetSubtitle();
+
+  if (!state.previewMode && getTargetMidnightMs() - getSyncedServerNowMs() <= 0) {
+    recordZoneCelebratedIfDue(state.tzKey);
+  }
+}
+
+function handleSkyFireworkLaunched(x, y, pattern, scale = 1, { checkRhythm = true } = {}) {
+  store.recordFireworkLaunch();
+
+  if (scale >= 2.6) {
+    recordPassportStamp('max_nova');
+  }
+
+  if (checkRhythm && isMusicAudiblyPlaying()) {
+    const beatInfo = music.getBeatInfo();
+    if (beatInfo && beatInfo.playing) {
+      const res = store.recordRhythmHit(beatInfo.onBeat);
+      if (beatInfo.onBeat) {
+        audio.playComboHit(res.combo);
+        updateRhythmHud(res.combo, true, false);
+        if (res.combo === 6) {
+          fireworks.spawnTownFeedback('ON BEAT! x6', x, y - 22, '#ffe600');
+        } else if (res.combo === 7) {
+          fireworks.spawnTownFeedback('ON BEAT! x7', x, y - 22, '#00f5ff');
+        } else if (res.milestone === 67) {
+          fireworks.spawnTownFeedback('★ 67 FEVER! ★', x, y - 26, '#ff3b7f');
+        } else if (res.combo >= 2) {
+          fireworks.spawnTownFeedback(
+            `ON BEAT! x${res.combo}`,
+            x,
+            y - 22,
+            res.combo >= 6 ? '#39ff14' : '#00f5ff'
+          );
+        }
+
+        if (res.milestone !== null) {
+          audio.playAchievementChime();
+          if (hub) {
+            hub.showToast({
+              icon: res.milestone === 67 ? '🔥' : '♪',
+              title:
+                res.milestone === 67
+                  ? '★ 67 FEVER COMBO! ★'
+                  : `RHYTHM COMBO x${res.milestone}!`,
+              sub: `+${res.starsAwarded}★ bonus earned!`,
+            });
+          }
+          announce(`Rhythm combo ${res.milestone}! Plus ${res.starsAwarded} stars.`);
+        }
+      } else if (res.graced) {
+        updateRhythmHud(res.combo, false, true);
+      } else if (res.combo === 0) {
+        hideRhythmHud();
+      }
+    }
+  }
+
+  if (globalSky) {
+    const vw = Math.max(1, window.innerWidth || 1);
+    const vh = Math.max(1, window.innerHeight || 1);
+    globalSky.sendFirework({
+      xNorm: x / vw,
+      yNorm: y / vh,
+      pattern: pattern || 'random',
+      scale: Number.isFinite(scale) ? scale : 1,
+    });
+  }
+}
+
+globalSky = new GlobalSkyClient({
+  onPresence: () => {
+    if (hub) {
+      hub.updateTopHud();
+      hub.refreshLanterns();
+    }
+  },
+  onStatusChange: () => {
+    if (hub) {
+      hub.updateTopHud();
+      hub.refreshLanterns();
+    }
+  },
+  onLanternsInit: (lanterns) => {
+    fireworks.setWishLanterns(lanterns);
+    if (hub) {
+      hub.refreshLanterns();
+    }
+  },
+  onLanternAdded: (lantern) => {
+    fireworks.addWishLantern(lantern);
+    if (hub) {
+      hub.refreshLanterns();
+    }
+  },
+  onRemoteFirework: (fw) => {
+    fireworks.launchRemoteFirework(fw);
+  },
+});
+
+const initialParams = new URLSearchParams(window.location.search);
+state.unlockAllAdvent = (initialParams.get('advent') || '').toLowerCase() === 'all';
+
+hub = new RetentionHubController({
+  store,
+  globalSky,
+  fireworks,
+  music,
+  jokes,
+  audio,
+  getNowMs: getSyncedServerNowMs,
+  getRealNowMs: getRealServerNowMs,
+  getTargetMidnightMs,
+  getTargetUtcBaseMs: () => state.targetUtcBaseMs,
+  getSelectedTzKey: () => state.tzKey,
+  getSelectedTzLabel: getSelectedTzShortLabel,
+  getIsCelebrating: () => state.isCelebrating,
+  getCountdownText: () => state.lastCountdownText,
+  selectTimezone: (tzKey) => {
+    applyTimezone(tzKey);
+  },
+  triggerPreviewMidnight: (tzKey) => {
+    applyTimezone(tzKey);
+    startPreviewCountdown(5);
+  },
+  getCanvases: () => ({
+    fireworksCanvas,
+    countdownCanvas,
+    characterCanvas,
+  }),
+  announce,
+  unlockAllAdvent: state.unlockAllAdvent,
+  onBeforeOpen: () => {
+    closeMenu();
+    closeMusicPopover();
+    if (chargeState.active) {
+      cancelChargeState();
+    }
+    setSantaHover(false);
+    setTownHover(false);
+  },
+});
+
+store.subscribe((snapshot) => {
+  syncRetentionState(snapshot);
+});
+
 // Main Frame Loop
 function tick() {
   const perfNow = performance.now();
@@ -1131,6 +1572,13 @@ function tick() {
   const targetMs = getTargetMidnightMs();
   const remainingMs = targetMs - nowMs;
 
+  // Drive beat-reactive skyline windows & combo fever glow every frame
+  if (music) {
+    const audiblyPlaying = isMusicAudiblyPlaying();
+    const beatInfo = audiblyPlaying ? music.getBeatInfo() : null;
+    fireworks.setBeatPulse(beatInfo ? beatInfo.beatPhase : 0, audiblyPlaying ? state.rhythmCombo : 0);
+  }
+
   // Drive 360° gyroscope/compass/drag camera & radar every frame when active
   if (skyCamera.isActive()) {
     skyCamera.update(dt);
@@ -1141,7 +1589,7 @@ function tick() {
   // Update active long-press firework charge preview every frame
   updateChargeHold();
 
-  // Update top HUD synced clock & town clock info once per second
+  // Update top HUD synced clock, town clock info, Advent badge & zone countdowns once per second
   const currentSec = Math.floor(nowMs / 1000);
   if (currentSec !== state.lastClockSecond) {
     state.lastClockSecond = currentSec;
@@ -1152,6 +1600,10 @@ function tick() {
       remainingMs: Math.max(0, remainingMs),
       isCelebration: state.isCelebrating,
     });
+    if (hub) {
+      hub.updateTopHud();
+      hub.updateLiveTick();
+    }
   }
 
   if (remainingMs <= 0) {
@@ -1186,8 +1638,10 @@ function tick() {
       const hh = String(hours).padStart(2, '0');
       const mm = String(minutes).padStart(2, '0');
       const ss = String(seconds).padStart(2, '0');
-      miniCountdownTextEl.textContent =
+      const cdText =
         days > 0 ? `${String(days).padStart(2, '0')}d ${hh}:${mm}:${ss}` : `${hh}:${mm}:${ss}`;
+      state.lastCountdownText = cdText;
+      miniCountdownTextEl.textContent = cdText;
     }
 
     if (wholeSecCeil !== state.lastWholeSecond) {
@@ -1224,7 +1678,7 @@ function tick() {
 }
 
 const INTERACTIVE_UI_SELECTOR =
-  'button, select, input, a, label, #hud-menu, #btn-menu, #music-hud, #music-popover, #btn-live-return, .hud-right, .hud-left, .sub-hud-stack, #sky-compass, #countdown-mini-pill, .rpg-box, .arcade-controls';
+  'button, select, input, a, label, #hud-menu, #btn-menu, #music-hud, #music-popover, #btn-live-return, .hud-right, .hud-left, .sub-hud-stack, #sky-compass, #countdown-mini-pill, .rpg-box, .arcade-controls, .arcade-hub-backdrop, .arcade-hub-dialog, .retention-hud-strip, .stars-pill, .live-pill, .btn-arcade-hub, .retention-toast';
 
 function hitInteractiveUI(e) {
   return Boolean(e.target && typeof e.target.closest === 'function' && e.target.closest(INTERACTIVE_UI_SELECTOR));
@@ -1238,7 +1692,7 @@ function setTownHover(isHovering) {
   document.body.classList.toggle('town-hover', Boolean(isHovering));
 }
 
-// Event Listeners — Popover Dismiss, Clickable Santa & Town, 360° Drag-to-Look & Mega Fireworks
+// Event Listeners — Popover Dismiss, Clickable Santa & Town, Gifts, Wish Lanterns, 360° Drag-to-Look & Mega Fireworks
 window.addEventListener('pointerdown', (e) => {
   const isToggleBtn = Boolean(
     e.target && typeof e.target.closest === 'function' && e.target.closest('#btn-music-toggle')
@@ -1248,6 +1702,10 @@ window.addEventListener('pointerdown', (e) => {
   );
   if (!(isToggleBtn && music && music.getState().playing && !audio.isRunning())) {
     ensureAudioUnlocked({ skipAutoStart: isAudioControl });
+  }
+
+  if (hub && hub.isOpen()) {
+    return;
   }
 
   if (state.menuOpen) {
@@ -1274,10 +1732,23 @@ window.addEventListener('pointerdown', (e) => {
 
   if (hitInteractiveUI(e)) return;
 
+  if (fireworks.clickFallingGift(e.clientX, e.clientY)) {
+    setSantaHover(false);
+    setTownHover(false);
+    return;
+  }
+
   if (fireworks.clickSanta(e.clientX, e.clientY)) {
     setSantaHover(false);
     setTownHover(false);
+    recordPassportStamp('santa');
     announce("Santa's sleigh bell rang! Ho ho ho!");
+    return;
+  }
+
+  if (fireworks.clickWishLantern(e.clientX, e.clientY)) {
+    setSantaHover(false);
+    setTownHover(false);
     return;
   }
 
@@ -1308,12 +1779,26 @@ window.addEventListener('pointerdown', (e) => {
 });
 
 window.addEventListener('pointermove', (e) => {
+  if (hub && hub.isOpen()) {
+    setSantaHover(false);
+    setTownHover(false);
+    return;
+  }
+
   if (!chargeState.active) {
     const blocked = hitInteractiveUI(e);
-    const overSanta = !blocked && fireworks.hitTestSanta(e.clientX, e.clientY);
-    const overTown = !blocked && !overSanta && fireworks.hitTestTownProp(e.clientX, e.clientY);
+    const overGift = !blocked && fireworks.hitTestFallingGift(e.clientX, e.clientY);
+    const overSanta = !blocked && !overGift && fireworks.hitTestSanta(e.clientX, e.clientY);
+    const overLantern =
+      !blocked && !overGift && !overSanta && fireworks.hitTestWishLantern(e.clientX, e.clientY);
+    const overTown =
+      !blocked &&
+      !overGift &&
+      !overSanta &&
+      !overLantern &&
+      fireworks.hitTestTownProp(e.clientX, e.clientY);
     setSantaHover(overSanta);
-    setTownHover(overTown);
+    setTownHover(overGift || overLantern || overTown);
     return;
   }
 
@@ -1369,6 +1854,11 @@ window.addEventListener('pointermove', (e) => {
 window.addEventListener('pointerup', (e) => {
   if (!chargeState.active || e.pointerId !== chargeState.pointerId) return;
 
+  if (hub && hub.isOpen()) {
+    cancelChargeState();
+    return;
+  }
+
   if (chargeState.isPanning) {
     cancelChargeState();
     return;
@@ -1385,13 +1875,20 @@ window.addEventListener('pointerup', (e) => {
 
   cancelChargeState();
 
-  if (skyCamera.isActive() && elapsed < CHARGE_SHOW_DELAY_MS && fireworks.clickTownProp(launchX, launchY)) {
-    setTownHover(false);
-    return;
+  if (skyCamera.isActive() && elapsed < CHARGE_SHOW_DELAY_MS) {
+    if (
+      fireworks.clickFallingGift(launchX, launchY) ||
+      fireworks.clickWishLantern(launchX, launchY) ||
+      fireworks.clickTownProp(launchX, launchY)
+    ) {
+      setTownHover(false);
+      return;
+    }
   }
 
   const pattern = pickLaunchPattern(scale);
   fireworks.launchAt(launchX, launchY, pattern, scale);
+  handleSkyFireworkLaunched(launchX, launchY, pattern, scale, { checkRhythm: true });
 
   if (state.isCelebrating && scale >= 1.9) {
     characterStage.triggerSixSevenBounce();
@@ -1456,6 +1953,12 @@ window.addEventListener('keydown', (e) => {
     (e.key === 'p' || e.key === 'P') && music && music.getState().playing && !audio.isRunning();
   ensureAudioUnlocked({ skipAutoStart: isAudioKey });
 
+  if (e.key === 'Escape' && hub && hub.isOpen()) {
+    e.preventDefault();
+    hub.close({ restoreFocus: true });
+    return;
+  }
+
   if (e.key === 'Escape' && state.menuOpen) {
     e.preventDefault();
     closeMenu({ restoreFocus: true });
@@ -1470,6 +1973,16 @@ window.addEventListener('keydown', (e) => {
 
   const activeTag = document.activeElement?.tagName;
   const isFormControl = activeTag === 'SELECT' || activeTag === 'INPUT' || activeTag === 'TEXTAREA';
+
+  if ((e.key === 'g' || e.key === 'G') && !isFormControl && hub) {
+    e.preventDefault();
+    hub.toggle();
+    return;
+  }
+
+  if (hub && hub.isOpen()) {
+    return;
+  }
 
   if ((e.key === 'm' || e.key === 'M') && !isFormControl) {
     e.preventDefault();
@@ -1526,7 +2039,9 @@ window.addEventListener('keydown', (e) => {
     } else {
       const x = window.innerWidth * (0.18 + Math.random() * 0.64);
       const y = window.innerHeight * (0.15 + Math.random() * 0.38);
-      fireworks.launchAt(x, y, 'random');
+      const pattern = pickLaunchPattern(1);
+      fireworks.launchAt(x, y, pattern);
+      handleSkyFireworkLaunched(x, y, pattern, 1, { checkRhythm: true });
     }
     return;
   }
@@ -1571,7 +2086,9 @@ window.addEventListener('keydown', (e) => {
     } else {
       const x = window.innerWidth * (0.18 + Math.random() * 0.64);
       const y = window.innerHeight * (0.15 + Math.random() * 0.38);
-      fireworks.launchAt(x, y, 'random');
+      const pattern = pickLaunchPattern(1);
+      fireworks.launchAt(x, y, pattern);
+      handleSkyFireworkLaunched(x, y, pattern, 1, { checkRhythm: true });
     }
     return;
   }
@@ -1583,19 +2100,7 @@ window.addEventListener('keydown', (e) => {
 });
 
 tzSelectEl.addEventListener('change', () => {
-  const previousRemaining = getTargetMidnightMs() - getSyncedServerNowMs();
-  state.tzKey = tzSelectEl.value;
-  state.tzOffsetMinutes =
-    state.tzKey === 'local' ? getLocalOffsetMinutes() : Number(state.tzKey) || 0;
-
-  if (state.previewMode) {
-    // Keep preview countdown/celebration continuity across timezone changes
-    state.previewStartVirtualMs = getTargetMidnightMs() - previousRemaining;
-    state.previewPerfStart = performance.now();
-  }
-
-  state.lastClockSecond = null;
-  updateTargetSubtitle();
+  applyTimezone(tzSelectEl.value);
 });
 
 btnMuteEl.addEventListener('click', () => {
@@ -1790,13 +2295,17 @@ function init() {
   updateTestButtonUI();
 
   fireworks.resize();
+  syncRetentionState(store.getState(), { force: true });
+  fireworks.setWishLanterns(globalSky.getState().lanterns);
   fireworks.start();
   if (typeof skyCamera.setViewport === 'function') {
     skyCamera.setViewport(window.innerWidth, window.innerHeight);
   }
   countdownRenderer.resize();
+  hub.updateTopHud();
+  globalSky.connect();
 
-  // Handle URL Preview Parameters (?celebrate=1, ?demo=N, ?santa=1, ?sky=1)
+  // Handle URL Preview Parameters (?celebrate=1, ?demo=N, ?santa=1, ?sky=1, ?advent=all)
   const params = new URLSearchParams(window.location.search);
   const celebrateParam = params.get('celebrate');
   const demoParam = params.get('demo');
