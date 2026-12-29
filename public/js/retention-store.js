@@ -1,18 +1,11 @@
 /**
  * Persistent Client-Side Retention Store
  * Handles 7-day Advent Calendar, 12-stamp 2027 Passport, Weather & Plaza Upgrades,
- * Custom Named Villager, Timezone Hopper Progress, and Arcade Combo/Streak Stats.
+ * Custom Named Villager, Timezone Hopper Progress, and Arcade Snow & Streak Stats.
  * Safely falls back to in-memory state if localStorage is unavailable or blocked.
  */
 
 const STORAGE_KEY = '202sixseven_retention_v1';
-const RHYTHM_MILESTONES = Object.freeze({
-  6: 10,
-  7: 15,
-  15: 25,
-  30: 40,
-  67: 100,
-});
 const BASE_HATS = new Set(['santa', 'none', 'tophat', 'beanie']);
 const MAX_VILLAGER_NAME = 12;
 const MAX_VILLAGER_GREETING = 28;
@@ -125,7 +118,7 @@ export const PASSPORT_STAMPS = [
   {
     id: 'snowman',
     title: 'SNOWMAN DUEL',
-    hint: 'Tap a Snowman to toss snow',
+    hint: 'Tap a Snowman or build one from snowdrifts',
     icon: '⛄',
     is360: false,
     stars: 20,
@@ -346,8 +339,8 @@ function createInitialState() {
       fireworksLaunched: 0,
       snowballStreak: 0,
       bestSnowballStreak: 0,
-      rhythmCombo: 0,
-      bestRhythmCombo: 0,
+      snowScooped: 0,
+      snowmenBuilt: 0,
       santaGiftsCaught: 0,
       lanternsReleased: 0,
       lanternsRead: 0,
@@ -420,8 +413,6 @@ function normalizeState(raw) {
   const rawStats = raw.stats && typeof raw.stats === 'object' ? raw.stats : {};
   const snowballStreak = toNonNegInt(rawStats.snowballStreak);
   const bestSnowballStreak = Math.max(snowballStreak, toNonNegInt(rawStats.bestSnowballStreak));
-  const rhythmCombo = toNonNegInt(rawStats.rhythmCombo);
-  const bestRhythmCombo = Math.max(rhythmCombo, toNonNegInt(rawStats.bestRhythmCombo));
 
   return {
     stars: toNonNegInt(raw.stars, base.stars),
@@ -447,8 +438,8 @@ function normalizeState(raw) {
       fireworksLaunched: toNonNegInt(rawStats.fireworksLaunched),
       snowballStreak,
       bestSnowballStreak,
-      rhythmCombo,
-      bestRhythmCombo,
+      snowScooped: toNonNegInt(rawStats.snowScooped),
+      snowmenBuilt: toNonNegInt(rawStats.snowmenBuilt),
       santaGiftsCaught: toNonNegInt(rawStats.santaGiftsCaught),
       lanternsReleased: toNonNegInt(rawStats.lanternsReleased),
       lanternsRead: toNonNegInt(rawStats.lanternsRead),
@@ -472,7 +463,6 @@ export class RetentionStore {
     this._storageKey = storageKey;
     this._storage = storage || getDefaultStorage();
     this._listeners = new Set();
-    this._rhythmMissGrace = 0;
     this._state = this._load();
   }
 
@@ -738,55 +728,38 @@ export class RetentionStore {
     return 0;
   }
 
-  recordRhythmHit(onBeat) {
-    if (onBeat) {
-      this._rhythmMissGrace = 0;
-      const combo = this._state.stats.rhythmCombo + 1;
-      this._state.stats.rhythmCombo = combo;
-      if (combo > this._state.stats.bestRhythmCombo) {
-        this._state.stats.bestRhythmCombo = combo;
-      }
-
-      const milestone = Object.prototype.hasOwnProperty.call(RHYTHM_MILESTONES, combo)
-        ? combo
-        : null;
-      const starsAwarded = milestone !== null ? RHYTHM_MILESTONES[milestone] : 0;
-      if (starsAwarded > 0) {
-        this._state.stars += starsAwarded;
-      }
-      this._commit();
-
-      return {
-        combo,
-        bestCombo: this._state.stats.bestRhythmCombo,
-        milestone,
-        starsAwarded,
-      };
-    }
-
-    // Allow 1 off-beat miss grace before resetting an active combo
-    if (this._state.stats.rhythmCombo > 0) {
-      if (this._rhythmMissGrace < 1) {
-        this._rhythmMissGrace += 1;
-        return {
-          combo: this._state.stats.rhythmCombo,
-          bestCombo: this._state.stats.bestRhythmCombo,
-          milestone: null,
-          starsAwarded: 0,
-          graced: true,
-        };
-      }
-      this._rhythmMissGrace = 0;
-      this._state.stats.rhythmCombo = 0;
-      this._commit();
-    }
-
+  recordSnowScoop({ amount = 1, stars = 1 } = {}) {
+    const scoopAmount = toNonNegInt(amount, 1);
+    const starsAdded = toNonNegInt(stars, 1);
+    this._state.stats.snowScooped += scoopAmount;
+    this._state.stars += starsAdded;
+    this._commit();
     return {
-      combo: 0,
-      bestCombo: this._state.stats.bestRhythmCombo,
-      milestone: null,
-      starsAwarded: 0,
-      graced: false,
+      starsAdded,
+      snowScooped: this._state.stats.snowScooped,
+      totalStars: this._state.stars,
+    };
+  }
+
+  recordSnowmanBuilt({ stars = 8 } = {}) {
+    const starsAdded = toNonNegInt(stars, 8);
+    this._state.stats.snowmenBuilt += 1;
+    this._state.stars += starsAdded;
+    this._commit();
+    return {
+      starsAdded,
+      snowmenBuilt: this._state.stats.snowmenBuilt,
+      totalStars: this._state.stars,
+    };
+  }
+
+  recordSnowTreasure({ stars = 5 } = {}) {
+    const starsAdded = toNonNegInt(stars, 5);
+    this._state.stars += starsAdded;
+    this._commit();
+    return {
+      starsAdded,
+      totalStars: this._state.stars,
     };
   }
 

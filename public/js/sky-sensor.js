@@ -16,10 +16,13 @@
 const DEG_TO_RAD = Math.PI / 180;
 const RAD_TO_DEG = 180 / Math.PI;
 
-const MIN_PITCH_DEG = -12;
+const RAW_MIN_PITCH_DEG = -12;
+const MIN_PITCH_FLOOR_DEG = 18;
+const MIN_PITCH_CEIL_DEG = 36;
+const MIN_PITCH_FOV_RATIO = 0.44;
 const MAX_PITCH_DEG = 82;
-const DEFAULT_PITCH_DEG = 18;
 const POINTING_UP_PITCH_DEG = 30;
+const POINTING_UP_MIN_OFFSET_DEG = 10;
 const COMPASS_CAL_MAX_ABS_PITCH_DEG = 68;
 const FALLBACK_TIMEOUT_MS = 950;
 const DAMPING_RATE = 12;
@@ -28,6 +31,10 @@ const EMIT_EPS_DEG = 1e-4;
 const HORIZ_SINGULARITY_EPS = 1e-3;
 const DEFAULT_VIEWPORT_W = 1280;
 const DEFAULT_VIEWPORT_H = 800;
+const MIN_FOV_X_DEG = 44;
+const MAX_FOV_X_DEG = 165;
+const LANDSCAPE_FOV_Y_DEG = 58;
+const PORTRAIT_FOV_Y_DEG = 72;
 
 function clamp(value, min, max) {
   return value < min ? min : value > max ? max : value;
@@ -69,14 +76,27 @@ function mulMat3(a, b) {
   ];
 }
 
+function computeMinPitchDeg(fovYDeg) {
+  const safeFovY = Number.isFinite(fovYDeg) && fovYDeg > 0 ? fovYDeg : LANDSCAPE_FOV_Y_DEG;
+  return clamp(safeFovY * MIN_PITCH_FOV_RATIO, MIN_PITCH_FLOOR_DEG, MIN_PITCH_CEIL_DEG);
+}
+
 function computeFovForViewport(width, height) {
   const w = Number.isFinite(width) && width > 0 ? width : DEFAULT_VIEWPORT_W;
   const h = Number.isFinite(height) && height > 0 ? height : DEFAULT_VIEWPORT_H;
-  const aspect = clamp(w / h, 0.4, 2.4);
-  const t = clamp((aspect - 0.5) / (1.6 - 0.5), 0, 1);
+  const aspect = clamp(w / h, 0.35, 4.5);
+  // Keep vertical FOV comfortable & stable (~58° on landscape/ultrawide), scaling
+  // smoothly up to ~72° on tall portrait phones so vertical screens stay spacious.
+  const portraitT = clamp((aspect - 0.45) / (1.35 - 0.45), 0, 1);
+  const fovYDeg = lerp(PORTRAIT_FOV_Y_DEG, LANDSCAPE_FOV_Y_DEG, portraitT);
+  // Isotropic horizontal FOV (pxPerDegX === pxPerDegY across landscape & ultrawide),
+  // clamped to [44°, 165°] for narrow portrait phones and 32:9+ displays.
+  const fovXDeg = clamp(fovYDeg * aspect, MIN_FOV_X_DEG, MAX_FOV_X_DEG);
+  const minPitchDeg = computeMinPitchDeg(fovYDeg);
   return {
-    fovXDeg: lerp(66, 84, t),
-    fovYDeg: lerp(78, 56, t),
+    fovXDeg,
+    fovYDeg,
+    minPitchDeg,
   };
 }
 
@@ -175,7 +195,7 @@ export function orientationToYawPitch(
   const vy = -R[5];
   const vz = -R[8];
 
-  const pitchDeg = clamp(Math.asin(clamp(vz, -1, 1)) * RAD_TO_DEG, MIN_PITCH_DEG, MAX_PITCH_DEG);
+  const pitchDeg = clamp(Math.asin(clamp(vz, -1, 1)) * RAD_TO_DEG, RAW_MIN_PITCH_DEG, MAX_PITCH_DEG);
 
   let yawDeg;
   if (Math.hypot(vx, vy) >= HORIZ_SINGULARITY_EPS) {
@@ -216,6 +236,7 @@ export class SkyCameraController {
     const fov = computeFovForViewport(vp.width, vp.height);
     this._fovXDeg = fov.fovXDeg;
     this._fovYDeg = fov.fovYDeg;
+    this._minPitchDeg = fov.minPitchDeg;
 
     this._active = false;
     this._destroyed = false;
@@ -227,9 +248,9 @@ export class SkyCameraController {
         : 'unknown';
 
     this._yawDeg = 0;
-    this._pitchDeg = DEFAULT_PITCH_DEG;
+    this._pitchDeg = this._minPitchDeg;
     this._targetYawDeg = 0;
-    this._targetPitchDeg = DEFAULT_PITCH_DEG;
+    this._targetPitchDeg = this._minPitchDeg;
 
     this._hasCompass = false;
     this._hasAbsoluteOrientation = false;
@@ -281,27 +302,17 @@ export class SkyCameraController {
       sensorMode: this._sensorMode,
       yawDeg: this._yawDeg,
       pitchDeg: this._pitchDeg,
+      minPitchDeg: this._minPitchDeg,
       fovXDeg: this._fovXDeg,
       fovYDeg: this._fovYDeg,
       permissionState: this._permissionState,
       hasCompass: this._hasCompass,
-      isPointingUp: this._pitchDeg >= POINTING_UP_PITCH_DEG,
+      isPointingUp: this._isPointingUp(this._pitchDeg),
     };
   }
 
   setViewport(width, height) {
-    if (!Number.isFinite(width) || width <= 0 || !Number.isFinite(height) || height <= 0) {
-      return;
-    }
-    this._viewportW = width;
-    this._viewportH = height;
-    const next = computeFovForViewport(width, height);
-    const changed =
-      Math.abs(next.fovXDeg - this._fovXDeg) > EMIT_EPS_DEG ||
-      Math.abs(next.fovYDeg - this._fovYDeg) > EMIT_EPS_DEG;
-    this._fovXDeg = next.fovXDeg;
-    this._fovYDeg = next.fovYDeg;
-    if (changed) {
+    if (this._applyViewport(width, height)) {
       this._emitChange();
     }
   }
@@ -326,6 +337,7 @@ export class SkyCameraController {
           return { ok: false, sensorMode: 'off', reason: 'cancelled' };
         }
         this._permissionState = 'denied';
+        this._syncWindowViewport();
         this._enterDragMode('permission-error');
         return { ok: true, sensorMode: 'drag', reason: 'permission-error' };
       }
@@ -336,6 +348,7 @@ export class SkyCameraController {
 
       if (permissionResult !== 'granted') {
         this._permissionState = 'denied';
+        this._syncWindowViewport();
         this._enterDragMode('permission-denied');
         return { ok: true, sensorMode: 'drag', reason: 'permission-denied' };
       }
@@ -343,14 +356,7 @@ export class SkyCameraController {
       this._permissionState = 'granted';
     }
 
-    if (typeof window !== 'undefined' && Number.isFinite(window.innerWidth) && window.innerWidth > 0 && Number.isFinite(window.innerHeight) && window.innerHeight > 0) {
-      this._viewportW = window.innerWidth;
-      this._viewportH = window.innerHeight;
-      const fov = computeFovForViewport(this._viewportW, this._viewportH);
-      this._fovXDeg = fov.fovXDeg;
-      this._fovYDeg = fov.fovYDeg;
-    }
-
+    this._syncWindowViewport();
     this._resetSensorTracking();
 
     if (!preferGyro) {
@@ -404,31 +410,41 @@ export class SkyCameraController {
       this._userPitchBiasDeg = 0;
       if (this._hasSensorReading) {
         this._targetYawDeg = normalizeYawDeg(this._lastRawYawDeg + this._headingOffsetDeg);
-        this._targetPitchDeg = clamp(this._lastRawPitchDeg, MIN_PITCH_DEG, MAX_PITCH_DEG);
+        this._targetPitchDeg = clamp(this._lastRawPitchDeg, this._minPitchDeg, MAX_PITCH_DEG);
+      } else {
+        this._targetYawDeg = 0;
+        this._targetPitchDeg = this._minPitchDeg;
       }
       return;
     }
     this._targetYawDeg = 0;
-    this._targetPitchDeg = DEFAULT_PITCH_DEG;
+    this._targetPitchDeg = this._minPitchDeg;
   }
 
   panByPixels(dx, dy, viewportW, viewportH) {
     if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
-    const vw = Number.isFinite(viewportW) && viewportW > 0 ? viewportW : this._viewportW;
-    const vh = Number.isFinite(viewportH) && viewportH > 0 ? viewportH : this._viewportH;
+    const hasExplicitViewport =
+      Number.isFinite(viewportW) && viewportW > 0 && Number.isFinite(viewportH) && viewportH > 0;
+    if (hasExplicitViewport && (viewportW !== this._viewportW || viewportH !== this._viewportH)) {
+      this._applyViewport(viewportW, viewportH);
+    }
+    const vw = hasExplicitViewport ? viewportW : this._viewportW;
+    const vh = hasExplicitViewport ? viewportH : this._viewportH;
 
     // Grab-the-sky drag feel: dragging left turns East (+yaw), dragging down looks up (+pitch).
+    // With isotropic FOV (fovXDeg === fovYDeg * (vw / vh)), horizontal & vertical drag stay 1:1.
     const deltaYaw = -(dx / vw) * this._fovXDeg;
     const deltaPitch = (dy / vh) * this._fovYDeg;
     this._snapNextSensor = false;
 
     if (this._sensorMode === 'gyro') {
       this._userYawBiasDeg = shortestAngleDeltaDeg(0, this._userYawBiasDeg + deltaYaw);
-      const nextPitch = clamp(
-        this._lastRawPitchDeg + this._userPitchBiasDeg + deltaPitch,
-        MIN_PITCH_DEG,
+      const currentTargetPitch = clamp(
+        this._lastRawPitchDeg + this._userPitchBiasDeg,
+        this._minPitchDeg,
         MAX_PITCH_DEG
       );
+      const nextPitch = clamp(currentTargetPitch + deltaPitch, this._minPitchDeg, MAX_PITCH_DEG);
       this._userPitchBiasDeg = nextPitch - this._lastRawPitchDeg;
       this._targetYawDeg = normalizeYawDeg(
         this._lastRawYawDeg + this._headingOffsetDeg + this._userYawBiasDeg
@@ -438,7 +454,11 @@ export class SkyCameraController {
     }
 
     this._targetYawDeg = normalizeYawDeg(this._targetYawDeg + deltaYaw);
-    this._targetPitchDeg = clamp(this._targetPitchDeg + deltaPitch, MIN_PITCH_DEG, MAX_PITCH_DEG);
+    this._targetPitchDeg = clamp(this._targetPitchDeg + deltaPitch, this._minPitchDeg, MAX_PITCH_DEG);
+  }
+
+  applyDrag(dx, dy, viewportW, viewportH) {
+    this.panByPixels(dx, dy, viewportW, viewportH);
   }
 
   setAngles(yawDeg, pitchDeg, immediate = false) {
@@ -446,17 +466,17 @@ export class SkyCameraController {
       this._targetYawDeg = normalizeYawDeg(yawDeg);
     }
     if (Number.isFinite(pitchDeg)) {
-      this._targetPitchDeg = clamp(pitchDeg, MIN_PITCH_DEG, MAX_PITCH_DEG);
+      this._targetPitchDeg = clamp(pitchDeg, this._minPitchDeg, MAX_PITCH_DEG);
     }
     this._snapNextSensor = false;
 
     if (immediate) {
       const prevYaw = this._yawDeg;
       const prevPitch = this._pitchDeg;
-      const prevUp = prevPitch >= POINTING_UP_PITCH_DEG;
+      const prevUp = this._isPointingUp(prevPitch);
       this._yawDeg = this._targetYawDeg;
-      this._pitchDeg = this._targetPitchDeg;
-      const nextUp = this._pitchDeg >= POINTING_UP_PITCH_DEG;
+      this._pitchDeg = clamp(this._targetPitchDeg, this._minPitchDeg, MAX_PITCH_DEG);
+      const nextUp = this._isPointingUp(this._pitchDeg);
       if (
         Math.abs(shortestAngleDeltaDeg(prevYaw, this._yawDeg)) > EMIT_EPS_DEG ||
         Math.abs(this._pitchDeg - prevPitch) > EMIT_EPS_DEG ||
@@ -477,7 +497,9 @@ export class SkyCameraController {
 
     const prevYaw = this._yawDeg;
     const prevPitch = this._pitchDeg;
-    const prevUp = prevPitch >= POINTING_UP_PITCH_DEG;
+    const prevUp = this._isPointingUp(prevPitch);
+
+    this._targetPitchDeg = clamp(this._targetPitchDeg, this._minPitchDeg, MAX_PITCH_DEG);
 
     const yawDelta = shortestAngleDeltaDeg(this._yawDeg, this._targetYawDeg);
     const pitchDelta = this._targetPitchDeg - this._pitchDeg;
@@ -494,13 +516,13 @@ export class SkyCameraController {
     if (Math.abs(pitchDelta) < SETTLE_EPS_DEG) {
       this._pitchDeg = this._targetPitchDeg;
     } else {
-      const nextPitch = clamp(this._pitchDeg + pitchDelta * alpha, MIN_PITCH_DEG, MAX_PITCH_DEG);
+      const nextPitch = clamp(this._pitchDeg + pitchDelta * alpha, this._minPitchDeg, MAX_PITCH_DEG);
       this._pitchDeg = Math.abs(this._targetPitchDeg - nextPitch) < SETTLE_EPS_DEG
         ? this._targetPitchDeg
         : nextPitch;
     }
 
-    const nextUp = this._pitchDeg >= POINTING_UP_PITCH_DEG;
+    const nextUp = this._isPointingUp(this._pitchDeg);
     const changed =
       Math.abs(shortestAngleDeltaDeg(prevYaw, this._yawDeg)) > EMIT_EPS_DEG ||
       Math.abs(this._pitchDeg - prevPitch) > EMIT_EPS_DEG ||
@@ -526,6 +548,65 @@ export class SkyCameraController {
     this._onStatusChange = null;
   }
 
+  _isPointingUp(pitchDeg) {
+    return pitchDeg >= Math.max(POINTING_UP_PITCH_DEG, this._minPitchDeg + POINTING_UP_MIN_OFFSET_DEG);
+  }
+
+  _syncWindowViewport() {
+    if (
+      typeof window !== 'undefined' &&
+      Number.isFinite(window.innerWidth) &&
+      window.innerWidth > 0 &&
+      Number.isFinite(window.innerHeight) &&
+      window.innerHeight > 0
+    ) {
+      this._applyViewport(window.innerWidth, window.innerHeight);
+    }
+  }
+
+  _applyViewport(width, height) {
+    if (!Number.isFinite(width) || width <= 0 || !Number.isFinite(height) || height <= 0) {
+      return false;
+    }
+    this._viewportW = width;
+    this._viewportH = height;
+
+    const prevFovX = this._fovXDeg;
+    const prevFovY = this._fovYDeg;
+    const prevMinPitch = this._minPitchDeg;
+    const prevPitch = this._pitchDeg;
+    const prevUp = this._isPointingUp(prevPitch);
+
+    const next = computeFovForViewport(width, height);
+    this._fovXDeg = next.fovXDeg;
+    this._fovYDeg = next.fovYDeg;
+    this._minPitchDeg = next.minPitchDeg;
+
+    const wasAtMinTarget = Math.abs(this._targetPitchDeg - prevMinPitch) <= 0.5;
+    const wasAtMinPitch = Math.abs(this._pitchDeg - prevMinPitch) <= 0.5;
+
+    if (wasAtMinTarget && this._sensorMode !== 'gyro') {
+      this._targetPitchDeg = this._minPitchDeg;
+    } else {
+      this._targetPitchDeg = clamp(this._targetPitchDeg, this._minPitchDeg, MAX_PITCH_DEG);
+    }
+
+    if (wasAtMinPitch && this._sensorMode !== 'gyro') {
+      this._pitchDeg = this._minPitchDeg;
+    } else {
+      this._pitchDeg = clamp(this._pitchDeg, this._minPitchDeg, MAX_PITCH_DEG);
+    }
+
+    const nextUp = this._isPointingUp(this._pitchDeg);
+    return (
+      Math.abs(this._fovXDeg - prevFovX) > EMIT_EPS_DEG ||
+      Math.abs(this._fovYDeg - prevFovY) > EMIT_EPS_DEG ||
+      Math.abs(this._minPitchDeg - prevMinPitch) > EMIT_EPS_DEG ||
+      Math.abs(this._pitchDeg - prevPitch) > EMIT_EPS_DEG ||
+      prevUp !== nextUp
+    );
+  }
+
   _resetSensorTracking() {
     this._hasCompass = false;
     this._hasAbsoluteOrientation = false;
@@ -547,6 +628,8 @@ export class SkyCameraController {
     this._active = true;
     this._sensorMode = 'drag';
     this._snapNextSensor = false;
+    this._targetPitchDeg = clamp(this._targetPitchDeg, this._minPitchDeg, MAX_PITCH_DEG);
+    this._pitchDeg = clamp(this._pitchDeg, this._minPitchDeg, MAX_PITCH_DEG);
     this._emitStatus(reason);
     this._emitChange();
   }
@@ -662,7 +745,7 @@ export class SkyCameraController {
     );
     this._targetPitchDeg = clamp(
       sample.pitchDeg + this._userPitchBiasDeg,
-      MIN_PITCH_DEG,
+      this._minPitchDeg,
       MAX_PITCH_DEG
     );
 

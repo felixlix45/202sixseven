@@ -63,6 +63,7 @@ export class RetroAudio {
     this._lastFireworkAt = -Infinity;
     this._lastBlipAt = -Infinity;
     this._lastChargeAt = -Infinity;
+    this._lastSnowScoopAt = -Infinity;
 
     this._onStateChange = null;
     this._iosSilentAudio = null;
@@ -1551,63 +1552,139 @@ export class RetroAudio {
   }
 
   /**
-   * Pitch-escalating rhythm combo ping (brighter & fuller on combo milestones).
+   * Short crisp filtered white-noise crunch + tiny playful upward square bloop (~90ms)
+   * when shoveling snowdrifts.
    */
-  playComboHit(combo = 1) {
+  playSnowScoop() {
     if (!this._canPlay()) return;
-    const c = Number.isFinite(combo) ? Math.max(1, Math.floor(combo)) : 1;
+
+    const nowMs = performance.now();
+    if (nowMs - this._lastSnowScoopAt < 55) return;
+    this._lastSnowScoopAt = nowMs;
+
     const now = this._ctx.currentTime + 0.002;
+    const jitter = (Math.random() - 0.5) * 70;
 
-    // Bright C major pentatonic climb capped softly so long combos stay pleasant
-    const scale = [72, 74, 76, 79, 81, 84, 86, 88, 91, 93, 96];
-    const midi = scale[Math.min(scale.length - 1, c - 1)];
-    const isMilestone = c === 6 || c === 7 || c === 15 || c === 30 || c === 67;
+    // Crisp filtered white-noise snow crunch (~85ms)
+    this._playNoise({
+      startTime: now,
+      duration: 0.085,
+      volume: 0.145,
+      attack: 0.004,
+      filterType: 'bandpass',
+      filterFreq: 2350 + jitter * 3,
+      endFilterFreq: 1050,
+      q: 1.3,
+    });
 
+    // Tiny playful upward 8-bit square bloop (~70ms, finishes within ~90ms)
     this._playTone({
       type: 'square',
-      freq: midiToFreq(midi),
+      freq: 420 + jitter,
+      endFreq: 740 + jitter * 1.2,
+      startTime: now + 0.018,
+      duration: 0.07,
+      volume: 0.085,
+      attack: 0.003,
+    });
+  }
+
+  /**
+   * Cheerful 4-note festive arcade arpeggio (C5 -> E5 -> G5 -> C6)
+   * when building a snowman from scooped snow.
+   */
+  playSnowmanBuilt() {
+    if (!this._canPlay()) return;
+    const now = this._ctx.currentTime + 0.005;
+
+    const notes = [
+      [72, 0.0, 0.085, 0.135], // C5
+      [76, 0.072, 0.085, 0.14], // E5
+      [79, 0.144, 0.095, 0.15], // G5
+      [84, 0.218, 0.3, 0.17], // C6
+    ];
+
+    for (const [midi, off, dur, vol] of notes) {
+      this._playTone({
+        type: 'square',
+        freq: midiToFreq(midi),
+        startTime: now + off,
+        duration: dur,
+        volume: vol,
+        attack: 0.002,
+        detune: off >= 0.2 ? 5 : 0,
+      });
+      this._playTone({
+        type: 'triangle',
+        freq: midiToFreq(midi - 12),
+        startTime: now + off,
+        duration: dur * 0.9,
+        volume: vol * 0.72,
+        attack: 0.003,
+      });
+    }
+
+    // Light frosty sparkle shimmer on the triumphant C6 landing
+    this._playNoise({
+      startTime: now + 0.21,
+      duration: 0.16,
+      volume: 0.065,
+      attack: 0.004,
+      filterType: 'highpass',
+      filterFreq: 5200,
+      endFilterFreq: 3600,
+      q: 1.4,
+    });
+  }
+
+  /**
+   * Sparkling 2-note coin/star chime (B5 -> E6) when uncovering a buried star/ornament.
+   */
+  playSnowTreasure() {
+    if (!this._canPlay()) return;
+    const now = this._ctx.currentTime + 0.004;
+
+    // Classic sparkling 2-note coin/star chime: B5 -> E6
+    this._playTone({
+      type: 'square',
+      freq: midiToFreq(83), // B5
       startTime: now,
-      duration: isMilestone ? 0.16 : 0.075,
-      volume: isMilestone ? 0.145 : 0.105,
+      duration: 0.075,
+      volume: 0.155,
       attack: 0.002,
     });
     this._playTone({
-      type: 'triangle',
-      freq: midiToFreq(midi - 12),
-      startTime: now,
-      duration: isMilestone ? 0.15 : 0.07,
-      volume: 0.11,
-      attack: 0.003,
+      type: 'square',
+      freq: midiToFreq(88), // E6
+      startTime: now + 0.072,
+      duration: 0.24,
+      volume: 0.17,
+      attack: 0.002,
+      detune: 5,
     });
 
-    if (isMilestone) {
-      this._playTone({
-        type: 'square',
-        freq: midiToFreq(Math.min(100, midi + 4)),
-        startTime: now + 0.045,
-        duration: 0.18,
-        volume: 0.11,
-        attack: 0.002,
-        detune: 6,
-      });
-      this._playTone({
-        type: 'square',
-        freq: midiToFreq(Math.min(103, midi + 7)),
-        startTime: now + 0.09,
-        duration: 0.22,
-        volume: 0.11,
-        attack: 0.002,
-        detune: -5,
-      });
-      this._playNoise({
-        startTime: now + 0.06,
-        duration: 0.15,
-        volume: 0.075,
-        filterType: 'highpass',
-        filterFreq: 4800,
-        q: 1.4,
-      });
-    }
+    // Shimmering harmonic sparkle overtone
+    this._playTone({
+      type: 'triangle',
+      freq: midiToFreq(95), // B6
+      startTime: now + 0.072,
+      duration: 0.2,
+      volume: 0.095,
+      attack: 0.002,
+      detune: -4,
+    });
+
+    // Crisp icy star glint noise
+    this._playNoise({
+      startTime: now + 0.07,
+      duration: 0.13,
+      volume: 0.07,
+      attack: 0.003,
+      filterType: 'highpass',
+      filterFreq: 5400,
+      endFilterFreq: 3800,
+      q: 1.6,
+    });
   }
 
   /**

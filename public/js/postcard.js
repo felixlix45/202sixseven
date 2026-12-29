@@ -449,14 +449,15 @@ function drawFooterStatsStrip(ctx, cardW, cardH, footerH, { stats, customVillage
 
   const stars = sanitizeInt(stats?.stars, 0);
   const stamps = sanitizeInt(stats?.stamps, 0);
-  const bestCombo = sanitizeInt(stats?.bestCombo, 0);
+  const snowmen = sanitizeInt(stats?.snowmen, 0);
+  const snowScooped = sanitizeInt(stats?.snowScooped, 0);
   const zones = sanitizeInt(stats?.zones, 0);
   const vipName = sanitizeLabel(customVillagerName, 14, '');
 
   const items = [
     { label: `★ ${stars} STARS`, color: COLORS.gold },
     { label: `PASSPORT ${stamps}/12`, color: COLORS.cyan },
-    { label: `COMBO x${bestCombo}`, color: COLORS.pink },
+    { label: snowmen > 0 ? `⛄ ${snowmen} SNOWMEN` : `❄ ${snowScooped} SNOW`, color: COLORS.pink },
     { label: `ZONES ${zones}/5`, color: COLORS.lime },
   ];
   if (vipName) {
@@ -554,7 +555,7 @@ function drawFooterStatsStrip(ctx, cardW, cardH, footerH, { stats, customVillage
  * @param {boolean} [opts.isCelebrating=false]
  * @param {string} [opts.countdownText='']
  * @param {string} [opts.tzLabel='UTC']
- * @param {{ stars?: number, stamps?: number, bestCombo?: number, zones?: number }} [opts.stats={}]
+ * @param {{ stars?: number, stamps?: number, snowmen?: number, snowScooped?: number, zones?: number }} [opts.stats={}]
  * @param {string} [opts.customVillagerName='']
  * @param {string} [opts.ratio='16:9']
  * @param {boolean} [opts.crtActive=false]

@@ -96,10 +96,6 @@ const chargeTierEl = document.getElementById('charge-tier');
 const chargeMultEl = document.getElementById('charge-mult');
 const chargeSegEls = Array.from(chargeHudEl.querySelectorAll('.charge-seg'));
 
-const rhythmHudEl = document.getElementById('rhythm-hud');
-const rhythmComboValueEl = document.getElementById('rhythm-combo-value');
-const rhythmComboLabelEl = document.getElementById('rhythm-combo-label');
-
 const CHARGE_SHOW_DELAY_MS = 120;
 const CHARGE_TAP_MAX_MS = 130;
 const CHARGE_FULL_DURATION_MS = 1480;
@@ -161,8 +157,6 @@ const state = {
 
   // Retention / Arcade state caches
   unlockAllAdvent: false,
-  rhythmCombo: 0,
-  rhythmHudTimer: null,
   snowballResetTimer: null,
   lastCountdownText: '',
   lastTrackCount: 7,
@@ -189,6 +183,11 @@ const chargeState = {
   previewShown: false,
   maxPlayed: false,
   isPanning: false,
+};
+
+const snowShovelState = {
+  active: false,
+  pointerId: null,
 };
 
 // Format local timezone offset label nicely
@@ -549,6 +548,40 @@ const fireworks = new FireworksEngine(fireworksCanvas, {
     if (lantern && lantern.wish) {
       announce(`Wish from ${lantern.name || 'Stargazer'}: ${lantern.wish}`);
     }
+  },
+  onSnowScoop: ({ amount = 1 } = {}) => {
+    audio.playSnowScoop();
+    store.recordSnowScoop({ amount, stars: 1 });
+  },
+  onSnowmanBuilt: ({ count } = {}) => {
+    audio.playSnowmanBuilt();
+    const res = store.recordSnowmanBuilt({ stars: 8 });
+    const stampRes = recordPassportStamp('snowman');
+    const totalBuilt = res?.snowmenBuilt || count || 1;
+    if (hub && !(stampRes && stampRes.completedAll)) {
+      const sub =
+        stampRes && stampRes.newlyEarned
+          ? `Passport stamped (+${stampRes.starsAwarded}★) · #${totalBuilt} built!`
+          : `Built #${totalBuilt} on the plaza! Tap it for snowballs!`;
+      hub.showToast({
+        icon: '⛄',
+        title: 'SNOWMAN BUILT! +8★',
+        sub,
+      });
+    }
+    announce(`Snowman built! Plus 8 stars. ${totalBuilt} total built.`);
+  },
+  onSnowTreasure: () => {
+    audio.playSnowTreasure();
+    store.recordSnowTreasure({ stars: 5 });
+    if (hub) {
+      hub.showToast({
+        icon: '★',
+        title: 'BURIED STAR FOUND! +5★',
+        sub: 'Dug out of a deep snowdrift!',
+      });
+    }
+    announce('Buried star found in a deep snowdrift! Plus 5 stars.');
   },
 });
 
@@ -1294,59 +1327,7 @@ function stopPreviewMode() {
   }
 }
 
-function isMusicAudiblyPlaying() {
-  if (!music) return false;
-  const ms = music.getState();
-  return Boolean(ms && ms.playing && ms.audioRunning && !audio.isMuted());
-}
-
-function hideRhythmHud() {
-  if (state.rhythmHudTimer) {
-    clearTimeout(state.rhythmHudTimer);
-    state.rhythmHudTimer = null;
-  }
-  if (!rhythmHudEl) return;
-  rhythmHudEl.hidden = true;
-  rhythmHudEl.classList.remove('is-on-beat', 'is-six-seven', 'is-fever');
-}
-
-function updateRhythmHud(combo, onBeat, graced = false) {
-  if (!rhythmHudEl) return;
-  if (state.rhythmHudTimer) {
-    clearTimeout(state.rhythmHudTimer);
-    state.rhythmHudTimer = null;
-  }
-
-  rhythmHudEl.hidden = false;
-  rhythmHudEl.classList.toggle('is-on-beat', Boolean(onBeat));
-  rhythmHudEl.classList.toggle('is-six-seven', combo === 6 || combo === 7);
-  rhythmHudEl.classList.toggle('is-fever', combo >= 6);
-
-  if (rhythmComboValueEl) {
-    rhythmComboValueEl.textContent = `x${combo}`;
-  }
-  if (rhythmComboLabelEl) {
-    if (combo === 67) {
-      rhythmComboLabelEl.textContent = '★ 67 FEVER! ★';
-    } else if (combo === 6 || combo === 7) {
-      rhythmComboLabelEl.textContent = 'SIX-SEVEN!';
-    } else if (graced) {
-      rhythmComboLabelEl.textContent = 'HOLD BEAT!';
-    } else if (combo >= 6) {
-      rhythmComboLabelEl.textContent = 'FEVER!';
-    } else {
-      rhythmComboLabelEl.textContent = 'ON BEAT!';
-    }
-  }
-
-  state.rhythmHudTimer = setTimeout(() => {
-    hideRhythmHud();
-  }, 3200);
-}
-
 function syncRetentionState(snapshot = store.getState(), { force = false } = {}) {
-  state.rhythmCombo = snapshot.stats ? snapshot.stats.rhythmCombo : 0;
-
   if (force || state.lastSyncedWeather !== snapshot.weather) {
     state.lastSyncedWeather = snapshot.weather;
     fireworks.setWeather(snapshot.weather);
@@ -1420,55 +1401,11 @@ function applyTimezone(tzKey) {
   }
 }
 
-function handleSkyFireworkLaunched(x, y, pattern, scale = 1, { checkRhythm = true } = {}) {
+function handleSkyFireworkLaunched(x, y, pattern, scale = 1) {
   store.recordFireworkLaunch();
 
   if (scale >= 2.6) {
     recordPassportStamp('max_nova');
-  }
-
-  if (checkRhythm && isMusicAudiblyPlaying()) {
-    const beatInfo = music.getBeatInfo();
-    if (beatInfo && beatInfo.playing) {
-      const res = store.recordRhythmHit(beatInfo.onBeat);
-      if (beatInfo.onBeat) {
-        audio.playComboHit(res.combo);
-        updateRhythmHud(res.combo, true, false);
-        if (res.combo === 6) {
-          fireworks.spawnTownFeedback('ON BEAT! x6', x, y - 22, '#ffe600');
-        } else if (res.combo === 7) {
-          fireworks.spawnTownFeedback('ON BEAT! x7', x, y - 22, '#00f5ff');
-        } else if (res.milestone === 67) {
-          fireworks.spawnTownFeedback('★ 67 FEVER! ★', x, y - 26, '#ff3b7f');
-        } else if (res.combo >= 2) {
-          fireworks.spawnTownFeedback(
-            `ON BEAT! x${res.combo}`,
-            x,
-            y - 22,
-            res.combo >= 6 ? '#39ff14' : '#00f5ff'
-          );
-        }
-
-        if (res.milestone !== null) {
-          audio.playAchievementChime();
-          if (hub) {
-            hub.showToast({
-              icon: res.milestone === 67 ? '🔥' : '♪',
-              title:
-                res.milestone === 67
-                  ? '★ 67 FEVER COMBO! ★'
-                  : `RHYTHM COMBO x${res.milestone}!`,
-              sub: `+${res.starsAwarded}★ bonus earned!`,
-            });
-          }
-          announce(`Rhythm combo ${res.milestone}! Plus ${res.starsAwarded} stars.`);
-        }
-      } else if (res.graced) {
-        updateRhythmHud(res.combo, false, true);
-      } else if (res.combo === 0) {
-        hideRhythmHud();
-      }
-    }
   }
 
   if (globalSky) {
@@ -1551,6 +1488,9 @@ hub = new RetentionHubController({
     if (chargeState.active) {
       cancelChargeState();
     }
+    if (snowShovelState.active) {
+      cancelSnowShovelState();
+    }
     setSantaHover(false);
     setTownHover(false);
   },
@@ -1571,13 +1511,6 @@ function tick() {
   const nowMs = getSyncedServerNowMs();
   const targetMs = getTargetMidnightMs();
   const remainingMs = targetMs - nowMs;
-
-  // Drive beat-reactive skyline windows & combo fever glow every frame
-  if (music) {
-    const audiblyPlaying = isMusicAudiblyPlaying();
-    const beatInfo = audiblyPlaying ? music.getBeatInfo() : null;
-    fireworks.setBeatPulse(beatInfo ? beatInfo.beatPhase : 0, audiblyPlaying ? state.rhythmCombo : 0);
-  }
 
   // Drive 360° gyroscope/compass/drag camera & radar every frame when active
   if (skyCamera.isActive()) {
@@ -1692,7 +1625,20 @@ function setTownHover(isHovering) {
   document.body.classList.toggle('town-hover', Boolean(isHovering));
 }
 
-// Event Listeners — Popover Dismiss, Clickable Santa & Town, Gifts, Wish Lanterns, 360° Drag-to-Look & Mega Fireworks
+function cancelSnowShovelState() {
+  snowShovelState.active = false;
+  snowShovelState.pointerId = null;
+}
+
+function getCanvasLocalPoint(clientX, clientY) {
+  const rect = fireworksCanvas.getBoundingClientRect();
+  return {
+    lx: clientX - rect.left,
+    ly: clientY - rect.top,
+  };
+}
+
+// Event Listeners — Popover Dismiss, Clickable Santa & Town, Snow Shoveling, Gifts, Wish Lanterns, 360° Drag-to-Look & Mega Fireworks
 window.addEventListener('pointerdown', (e) => {
   const isToggleBtn = Boolean(
     e.target && typeof e.target.closest === 'function' && e.target.closest('#btn-music-toggle')
@@ -1752,13 +1698,32 @@ window.addEventListener('pointerdown', (e) => {
     return;
   }
 
-  if (!skyCamera.isActive() && fireworks.clickTownProp(e.clientX, e.clientY)) {
+  if (
+    !skyCamera.isActive() &&
+    fireworks.hitTestTownProp(e.clientX, e.clientY) &&
+    fireworks.clickTownProp(e.clientX, e.clientY)
+  ) {
     setSantaHover(false);
     setTownHover(false);
     return;
   }
 
-  if (chargeState.active) return;
+  if (snowShovelState.active || chargeState.active) return;
+
+  const { lx, ly } = getCanvasLocalPoint(e.clientX, e.clientY);
+  const overSkyProp = skyCamera.isActive() && fireworks.hitTestTownProp(e.clientX, e.clientY);
+  if (
+    !overSkyProp &&
+    typeof fireworks.isSnowBandHit === 'function' &&
+    fireworks.isSnowBandHit(lx, ly)
+  ) {
+    setSantaHover(false);
+    setTownHover(false);
+    snowShovelState.active = true;
+    snowShovelState.pointerId = e.pointerId;
+    fireworks.handleSnowDrag(lx, ly);
+    return;
+  }
 
   setSantaHover(false);
   setTownHover(false);
@@ -1785,6 +1750,15 @@ window.addEventListener('pointermove', (e) => {
     return;
   }
 
+  if (snowShovelState.active) {
+    if (e.pointerId !== snowShovelState.pointerId) return;
+    setSantaHover(false);
+    setTownHover(false);
+    const { lx, ly } = getCanvasLocalPoint(e.clientX, e.clientY);
+    fireworks.handleSnowDrag(lx, ly);
+    return;
+  }
+
   if (!chargeState.active) {
     const blocked = hitInteractiveUI(e);
     const overGift = !blocked && fireworks.hitTestFallingGift(e.clientX, e.clientY);
@@ -1797,8 +1771,20 @@ window.addEventListener('pointermove', (e) => {
       !overSanta &&
       !overLantern &&
       fireworks.hitTestTownProp(e.clientX, e.clientY);
+    let overSnow = false;
+    if (
+      !blocked &&
+      !overGift &&
+      !overSanta &&
+      !overLantern &&
+      !overTown &&
+      typeof fireworks.isSnowBandHit === 'function'
+    ) {
+      const { lx, ly } = getCanvasLocalPoint(e.clientX, e.clientY);
+      overSnow = fireworks.isSnowBandHit(lx, ly);
+    }
     setSantaHover(overSanta);
-    setTownHover(overGift || overLantern || overTown);
+    setTownHover(overGift || overLantern || overTown || overSnow);
     return;
   }
 
@@ -1852,6 +1838,11 @@ window.addEventListener('pointermove', (e) => {
 });
 
 window.addEventListener('pointerup', (e) => {
+  if (snowShovelState.active && e.pointerId === snowShovelState.pointerId) {
+    cancelSnowShovelState();
+    return;
+  }
+
   if (!chargeState.active || e.pointerId !== chargeState.pointerId) return;
 
   if (hub && hub.isOpen()) {
@@ -1888,7 +1879,7 @@ window.addEventListener('pointerup', (e) => {
 
   const pattern = pickLaunchPattern(scale);
   fireworks.launchAt(launchX, launchY, pattern, scale);
-  handleSkyFireworkLaunched(launchX, launchY, pattern, scale, { checkRhythm: true });
+  handleSkyFireworkLaunched(launchX, launchY, pattern, scale);
 
   if (state.isCelebrating && scale >= 1.9) {
     characterStage.triggerSixSevenBounce();
@@ -1896,6 +1887,10 @@ window.addEventListener('pointerup', (e) => {
 });
 
 window.addEventListener('pointercancel', (e) => {
+  if (snowShovelState.active && e.pointerId === snowShovelState.pointerId) {
+    cancelSnowShovelState();
+    return;
+  }
   if (!chargeState.active || e.pointerId !== chargeState.pointerId) return;
   cancelChargeState();
 });
@@ -1928,6 +1923,9 @@ window.addEventListener('blur', () => {
   if (chargeState.active) {
     cancelChargeState();
   }
+  if (snowShovelState.active) {
+    cancelSnowShovelState();
+  }
 });
 
 document.addEventListener('visibilitychange', () => {
@@ -1937,11 +1935,14 @@ document.addEventListener('visibilitychange', () => {
     if (chargeState.active) {
       cancelChargeState();
     }
+    if (snowShovelState.active) {
+      cancelSnowShovelState();
+    }
   }
 });
 
 window.addEventListener('contextmenu', (e) => {
-  if (chargeState.active) {
+  if (chargeState.active || snowShovelState.active) {
     e.preventDefault();
   }
 });
@@ -2041,7 +2042,7 @@ window.addEventListener('keydown', (e) => {
       const y = window.innerHeight * (0.15 + Math.random() * 0.38);
       const pattern = pickLaunchPattern(1);
       fireworks.launchAt(x, y, pattern);
-      handleSkyFireworkLaunched(x, y, pattern, 1, { checkRhythm: true });
+      handleSkyFireworkLaunched(x, y, pattern, 1);
     }
     return;
   }
@@ -2088,7 +2089,7 @@ window.addEventListener('keydown', (e) => {
       const y = window.innerHeight * (0.15 + Math.random() * 0.38);
       const pattern = pickLaunchPattern(1);
       fireworks.launchAt(x, y, pattern);
-      handleSkyFireworkLaunched(x, y, pattern, 1, { checkRhythm: true });
+      handleSkyFireworkLaunched(x, y, pattern, 1);
     }
     return;
   }

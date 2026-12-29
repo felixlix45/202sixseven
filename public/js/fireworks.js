@@ -270,6 +270,7 @@ const MICRO_FONT = {
   '—': ['...', '...', 'XXX', '...', '...'],
   '→': ['..X.', '...X', 'XXXX', '...X', '..X.'],
   '★': ['..X..', '.XXX.', 'XXXXX', '.X.X.', 'X...X'],
+  '⛄': ['..X..', '.XXX.', '..X..', '.XXX.', 'XXXXX'],
   ' ': ['..', '..', '..', '..', '..'],
 };
 
@@ -374,6 +375,9 @@ export class FireworksEngine {
       onGiftCatch,
       onSnowballHit,
       onLanternRead,
+      onSnowScoop,
+      onSnowmanBuilt,
+      onSnowTreasure,
       isSnapshot = false,
       width = 0,
       height = 0,
@@ -391,6 +395,9 @@ export class FireworksEngine {
     this._onGiftCatch = typeof onGiftCatch === 'function' ? onGiftCatch : null;
     this._onSnowballHit = typeof onSnowballHit === 'function' ? onSnowballHit : null;
     this._onLanternRead = typeof onLanternRead === 'function' ? onLanternRead : null;
+    this._onSnowScoop = typeof onSnowScoop === 'function' ? onSnowScoop : null;
+    this._onSnowmanBuilt = typeof onSnowmanBuilt === 'function' ? onSnowmanBuilt : null;
+    this._onSnowTreasure = typeof onSnowTreasure === 'function' ? onSnowTreasure : null;
 
     this._mode = 'ambient';
     this._running = false;
@@ -426,13 +433,16 @@ export class FireworksEngine {
     this._isCelebration = false;
     this._weather = 'snow';
     this._windStreaks = [];
+    this._windStreaks360 = [];
     this._snowflakes = [];
+    this._snowflakes360 = [];
     this._snowballs = [];
     this._townPopups = [];
     this._townNotes = [];
     this._townChimneyPuffs = [];
     this._plazaSteamPuffs = [];
     this._townProps = [];
+    this._plazaPines = [];
     this._villagers = [];
     this._snowmen = [];
     this._garlandSwags = [];
@@ -444,14 +454,22 @@ export class FireworksEngine {
     this._crowdCheerUntil = -1;
     this._carolerNoteTimer = 0;
     this._chimneyTimer = 0;
+    this._wingSteamTimer = 0;
     this._nextVillagerBubbleAt = rand(1.4, 2.8);
     this._nextVillager360BubbleAt = rand(1.1, 2.3);
     this._wheelBoostUntil = -1;
     this._landmarkGlowUntil = { pagoda: -1, bridge: -1, market: -1, lighthouse: -1 };
 
-    // Rhythm beat pulse & combo shimmer state
-    this._beatPhase = 1;
-    this._rhythmCombo = 0;
+    // Interactive Snow Accumulation & Player-Built Snowmen state
+    this._snowDriftCols = [];
+    this._snowDrift360Cols = new Array(72).fill(0);
+    this._builtSnowmen = [];
+    this._builtSnowmen360 = [];
+    this._snowScoopMeter = 0;
+    this._lastScoopCallbackMs = -Infinity;
+    this._pendingScoopAmount = 0;
+    this._lastTreasureAt = -10;
+    this._nextBuiltSnowmanId = 1;
 
     // Plaza upgrade props
     this._townUpgrades = { cocoaStand: false, iceRink: false, pixelTrain: false };
@@ -500,7 +518,7 @@ export class FireworksEngine {
     this._skyView = {
       enabled: false,
       yawDeg: 0,
-      pitchDeg: 18,
+      pitchDeg: clamp(58 * 0.44, 18, 36),
       fovXDeg: 72,
       fovYDeg: 58,
     };
@@ -527,7 +545,7 @@ export class FireworksEngine {
       azDeg: 25,
       baseElDeg: 34,
       elDeg: 34,
-      speedDegPerSec: 14,
+      speedDegPerSec: 10.5,
       direction: 'ltr',
       age: 0,
       hopTimer: 0,
@@ -728,13 +746,20 @@ export class FireworksEngine {
     this._onLanternRead = typeof fn === 'function' ? fn : null;
   }
 
-  setHasUnclaimedAdvent(hasUnclaimed) {
-    this._hasUnclaimedAdvent = Boolean(hasUnclaimed);
+  setOnSnowScoop(fn) {
+    this._onSnowScoop = typeof fn === 'function' ? fn : null;
   }
 
-  setBeatPulse(beatPhase, combo = 0) {
-    this._beatPhase = clamp(Number.isFinite(beatPhase) ? beatPhase : 1, 0, 1);
-    this._rhythmCombo = Math.max(0, Number.isFinite(combo) ? Math.floor(combo) : 0);
+  setOnSnowmanBuilt(fn) {
+    this._onSnowmanBuilt = typeof fn === 'function' ? fn : null;
+  }
+
+  setOnSnowTreasure(fn) {
+    this._onSnowTreasure = typeof fn === 'function' ? fn : null;
+  }
+
+  setHasUnclaimedAdvent(hasUnclaimed) {
+    this._hasUnclaimedAdvent = Boolean(hasUnclaimed);
   }
 
   spawnTownFeedback(text, clientX, clientY, color = '#ffe600') {
@@ -755,14 +780,27 @@ export class FireworksEngine {
     if (this._weather === next) return;
     this._weather = next;
     this._windStreaks = [];
-    if (next === 'blizzard' && this._width > 0) {
-      for (let i = 0; i < (this._reducedMotion ? 8 : 18); i++) {
-        this._windStreaks.push({
-          x: rand(0, this._width),
-          y: rand(0, this._height),
-          vx: rand(260, 420),
+    this._windStreaks360 = [];
+    if (next === 'blizzard') {
+      if (this._width > 0) {
+        for (let i = 0; i < (this._reducedMotion ? 8 : 22); i++) {
+          this._windStreaks.push({
+            x: rand(0, this._width),
+            y: rand(0, this._height),
+            vx: rand(260, 420),
+            lenCells: randInt(4, 9),
+            alpha: rand(0.18, 0.38),
+          });
+        }
+      }
+      for (let i = 0; i < (this._reducedMotion ? 12 : 28); i++) {
+        this._windStreaks360.push({
+          azDeg: rand(0, 360),
+          elDeg: rand(3, 76),
+          vAzDeg: rand(24, 42),
+          vElDeg: rand(-3.5, -1.5),
           lenCells: randInt(4, 9),
-          alpha: rand(0.18, 0.38),
+          alpha: rand(0.18, 0.36),
         });
       }
     }
@@ -773,6 +811,482 @@ export class FireworksEngine {
     if (this._width > 0 && this._height > 0) {
       this._buildSnowflakes();
     }
+    this._buildSnowflakes360();
+  }
+
+  _initSnowDriftsFlat(preserveExisting = true) {
+    const cols = Math.max(1, this._cols);
+    if (preserveExisting && this._snowDriftCols.length > 0) {
+      const prev = this._snowDriftCols;
+      const next = new Array(cols);
+      for (let c = 0; c < cols; c++) {
+        const srcIdx = Math.min(prev.length - 1, Math.floor((c / cols) * prev.length));
+        next[c] = clamp(Number.isFinite(prev[srcIdx]) ? prev[srcIdx] : 1.2, 0, 7);
+      }
+      this._snowDriftCols = next;
+      return;
+    }
+    const next = new Array(cols);
+    for (let c = 0; c < cols; c++) {
+      // Natural scalloped starter snow dusting (0.8..2.2 cells) ready to scoop right away
+      const wave =
+        1.45 +
+        Math.sin(c * 0.085) * 0.42 +
+        Math.cos(c * 0.19 + 1.1) * 0.24 +
+        Math.sin(c * 0.031 + 2.4) * 0.14;
+      next[c] = clamp(wave, 0.8, 2.2);
+    }
+    this._snowDriftCols = next;
+  }
+
+  _initSnowDrifts360() {
+    this._snowDrift360Cols = new Array(72);
+    for (let b = 0; b < 72; b++) {
+      const az = b * 5 + 2.5;
+      if (az > 160 && az < 200) {
+        // Keep South Bay water free of snowbanks
+        this._snowDrift360Cols[b] = 0;
+      } else {
+        const wave = 1.45 + Math.sin(b * 0.48) * 0.42 + Math.cos(b * 0.95 + 0.7) * 0.24;
+        this._snowDrift360Cols[b] = clamp(wave, 0.85, 2.15);
+      }
+    }
+  }
+
+  _depositSnowFlat(col, amount) {
+    if (!this._snowDriftCols || this._snowDriftCols.length === 0) return;
+    const len = this._snowDriftCols.length;
+    const c = clamp(col, 0, len - 1);
+    this._snowDriftCols[c] = clamp(this._snowDriftCols[c] + amount, 0, 7);
+    // Gentle lateral smoothing so drifts form organic 8-bit snowbanks
+    if (c > 0) {
+      this._snowDriftCols[c - 1] = clamp(this._snowDriftCols[c - 1] + amount * 0.35, 0, 7);
+    }
+    if (c < len - 1) {
+      this._snowDriftCols[c + 1] = clamp(this._snowDriftCols[c + 1] + amount * 0.35, 0, 7);
+    }
+  }
+
+  _depositSnow360(azDeg, amount) {
+    if (!this._snowDrift360Cols || this._snowDrift360Cols.length !== 72) return;
+    const az = normalizeYaw(azDeg);
+    if (az > 160 && az < 200) return;
+    const bin = Math.floor(az / 5) % 72;
+    this._snowDrift360Cols[bin] = clamp(this._snowDrift360Cols[bin] + amount, 0, 6);
+    const prevBin = (bin + 71) % 72;
+    const nextBin = (bin + 1) % 72;
+    const prevAz = prevBin * 5 + 2.5;
+    const nextAz = nextBin * 5 + 2.5;
+    if (!(prevAz > 160 && prevAz < 200)) {
+      this._snowDrift360Cols[prevBin] = clamp(this._snowDrift360Cols[prevBin] + amount * 0.3, 0, 6);
+    }
+    if (!(nextAz > 160 && nextAz < 200)) {
+      this._snowDrift360Cols[nextBin] = clamp(this._snowDrift360Cols[nextBin] + amount * 0.3, 0, 6);
+    }
+  }
+
+  _buildSnowflakes360() {
+    const isBlizzard = this._weather === 'blizzard';
+    const isGolden = this._weather === 'golden';
+    const target = isBlizzard ? 340 : 210;
+    const goldPalette = ['#ffe66d', '#fff7a8', '#ffffff', '#ffe600'];
+    const layers = [
+      { depth: 0.72, vMin: 3.2, vMax: 5.0, sizeChance2: 0.0, alpha: 0.62, colors: ['#b9dcff', '#9ec7f5'] },
+      { depth: 1.0, vMin: 4.8, vMax: 7.4, sizeChance2: 0.14, alpha: 0.85, colors: ['#e0f6ff', '#ffffff', '#b9dcff'] },
+      { depth: 1.25, vMin: 6.6, vMax: 9.8, sizeChance2: 0.42, alpha: 1.0, colors: ['#ffffff', '#e0f6ff'] },
+    ];
+    this._snowflakes360 = [];
+    for (let i = 0; i < target; i++) {
+      const layer = layers[i % 3];
+      const vMult = isBlizzard ? 1.85 : 1.0;
+      this._snowflakes360.push({
+        azDeg: rand(0, 360),
+        elDeg: rand(1, 86),
+        depth: layer.depth,
+        vElDeg: rand(layer.vMin, layer.vMax) * vMult,
+        swayAzAmp: isBlizzard ? rand(1.2, 2.8) : rand(0.9, 2.2),
+        swayFreq: rand(0.8, 1.8),
+        phase: rand(0, Math.PI * 2),
+        size: isGolden
+          ? Math.random() < (layer.depth > 1.1 ? 0.48 : 0.22) ? 2 : 1
+          : Math.random() < layer.sizeChance2 ? 2 : 1,
+        alpha: layer.alpha,
+        color: isGolden ? pick(goldPalette) : pick(layer.colors),
+      });
+    }
+  }
+
+  _spawnSnowSpray(lx, ly, count = 8, isSky3D = false, skyOrigin = null) {
+    const sprayColors =
+      this._weather === 'golden'
+        ? ['#fff7d4', '#ffe66d', '#ffffff', '#ffe600']
+        : ['#ffffff', '#e0f6ff', '#cde9ff', '#b5feff'];
+    const safeCount = this._reducedMotion ? Math.max(3, Math.floor(count * 0.5)) : count;
+    this._reserveParticles(safeCount, 1);
+    const pStartIdx = this._particles.length;
+    for (let i = 0; i < safeCount; i++) {
+      const a = -Math.PI * 0.5 + rand(-1.05, 1.05);
+      const sp = rand(48, 138);
+      const col = pick(sprayColors);
+      this._particles.push({
+        x: lx + rand(-PX * 2, PX * 2),
+        y: ly + rand(-PX, PX),
+        prevX: lx,
+        prevY: ly,
+        vx: Math.cos(a) * sp,
+        vy: Math.sin(a) * sp - 24,
+        color: col,
+        light: '#ffffff',
+        dark: this._weather === 'golden' ? '#d9a938' : '#8db4e8',
+        age: 0,
+        life: rand(0.28, 0.58),
+        gravity: 230,
+        drag: 1.8,
+        size: i % 3 === 0 ? 2 : 1,
+        twinkle: false,
+        trail: false,
+      });
+    }
+    if (isSky3D && skyOrigin) {
+      this._pinParticlesToSky(pStartIdx, skyOrigin.az, skyOrigin.el);
+    }
+  }
+
+  _placeBuiltSnowmanFlat(lx, ly) {
+    const groundY = this._getTownGroundY();
+    const maxBuilt = clamp(Math.floor(this._width / 260), 4, 12);
+    let sx = snap(clamp(lx, PX * 8, Math.max(PX * 10, this._width - PX * 8)));
+    // Gently nudge away if landing right on top of another built snowman
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const crowded = this._builtSnowmen.some((o) => Math.abs(o.x - sx) < PX * 9);
+      if (!crowded) break;
+      const offset = (attempt % 2 === 0 ? 1 : -1) * PX * (10 + attempt * 4);
+      sx = snap(clamp(sx + offset, PX * 8, Math.max(PX * 10, this._width - PX * 8)));
+    }
+    const hatChoices = ['santa', 'top', 'beanie', 'elf'];
+    const sm = {
+      id: `built-sm-${this._nextBuiltSnowmanId++}`,
+      x: sx,
+      xNorm: sx / Math.max(1, this._width),
+      y: groundY,
+      hatStyle: pick(hatChoices),
+      scarfColor: pick(HOLIDAY_LIGHT_COLORS),
+      hopTimer: 0.65,
+      buildPopTimer: 0.65,
+      isPlayerBuilt: true,
+    };
+    this._builtSnowmen.push(sm);
+    if (this._builtSnowmen.length > maxBuilt) {
+      this._builtSnowmen.shift();
+    }
+    this._spawnSnowSpray(sx, groundY - PX * 4, 14, false, null);
+    this._spawnTownBurst(sx, groundY - PX * 8, ['#ffffff', '#00f5ff', '#ffe600', '#ff3b7f'], 14);
+    this._spawnTownPopup('⛄ SNOWMAN BUILT! +8★', sx, groundY - PX * 17, '#00f5ff');
+    if (this._onSnowmanBuilt) {
+      try {
+        this._onSnowmanBuilt({ lx: sx, ly: groundY - PX * 6, count: this._builtSnowmen.length });
+      } catch {
+        // Keep canvas resilient if listener throws
+      }
+    }
+    return sm;
+  }
+
+  _placeBuiltSnowman360(azDeg, lx, ly) {
+    let az = normalizeYaw(azDeg);
+    if (az > 159 && az < 201) {
+      az = az <= 180 ? 158 : 202;
+    }
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const crowded = this._builtSnowmen360.some((o) => Math.abs(shortestDelta(o.azDeg, az)) < 5.5);
+      if (!crowded) break;
+      const cand = normalizeYaw(az + (attempt % 2 === 0 ? 6.5 : -6.5));
+      if (!(cand > 159 && cand < 201)) az = cand;
+    }
+    const hatChoices = ['santa', 'top', 'beanie', 'elf'];
+    const sm = {
+      id: `built-sm360-${this._nextBuiltSnowmanId++}`,
+      azDeg: az,
+      hatStyle: pick(hatChoices),
+      scarfColor: pick(HOLIDAY_LIGHT_COLORS),
+      hopTimer: 0.65,
+      buildPopTimer: 0.65,
+      isPlayerBuilt: true,
+    };
+    this._builtSnowmen360.push(sm);
+    if (this._builtSnowmen360.length > 12) {
+      this._builtSnowmen360.shift();
+    }
+    this._spawnTownBurst360(az, 4, ['#ffffff', '#00f5ff', '#ffe600', '#ff3b7f'], 16);
+    this._spawnTownPopup360('⛄ SNOWMAN BUILT! +8★', az, 14, '#00f5ff');
+    if (this._onSnowmanBuilt) {
+      try {
+        this._onSnowmanBuilt({ lx, ly, count: this._builtSnowmen360.length });
+      } catch {
+        // Keep canvas resilient if listener throws
+      }
+    }
+    return sm;
+  }
+
+  isSnowBandHit(lx, ly) {
+    if (!Number.isFinite(lx) || !Number.isFinite(ly) || this._width <= 0 || this._height <= 0) {
+      return false;
+    }
+    if (this._skyView.enabled) {
+      const sv = this._skyView;
+      const horizon = this._projectSky(sv.yawDeg, 0);
+      const hy = snap(horizon.sy);
+      if (ly < hy - 8 * PX - 22 || ly > this._height + 6) return false;
+      // Preserve unclaimed Advent gift pile clicks under NE Christmas Tree
+      if (this._hasUnclaimedAdvent) {
+        const tp = this._projectSky(42, 0);
+        const U = this._getTownUnit360();
+        if (Math.abs(tp.dAz) <= sv.fovXDeg * 0.65 && Math.abs(lx - tp.sx) <= 8 * U + 10 && ly >= hy - 12 * U - 10) {
+          return false;
+        }
+      }
+      const u = this._unprojectScreen(lx, ly);
+      const az = normalizeYaw(u.azDeg);
+      if (az > 160 && az < 200) return false;
+      const bin = Math.floor(az / 5) % 72;
+      let maxH = 0;
+      for (let off = -1; off <= 1; off++) {
+        const b = (bin + off + 72) % 72;
+        const h = this._snowDrift360Cols[b] || 0;
+        if (h > maxH) maxH = h;
+      }
+      if (maxH < 0.6) return false;
+      return ly >= hy - maxH * PX - 22 && ly <= this._height + 6;
+    }
+
+    const groundY = this._getTownGroundY();
+    if (ly < groundY - 8 * PX - 22 || ly > this._height + 6) return false;
+    // Preserve unclaimed Advent gift pile clicks under the Giant Christmas Tree
+    if (this._hasUnclaimedAdvent) {
+      const treeProp = this._townProps.find((p) => p.type === 'tree');
+      if (
+        treeProp &&
+        lx >= treeProp.x - 10 &&
+        lx <= treeProp.x + treeProp.w + 10 &&
+        ly >= treeProp.groundY - Math.max(PX * 16, treeProp.h * 0.36) &&
+        ly <= treeProp.groundY + PX * 4
+      ) {
+        return false;
+      }
+    }
+    const len = this._snowDriftCols.length;
+    if (len === 0) return false;
+    const c0 = clamp(Math.floor(lx / PX), 0, len - 1);
+    let maxH = 0;
+    for (let c = Math.max(0, c0 - 3); c <= Math.min(len - 1, c0 + 3); c++) {
+      if (this._snowDriftCols[c] > maxH) maxH = this._snowDriftCols[c];
+    }
+    if (maxH < 0.6) return false;
+    return ly >= groundY - maxH * PX - 22 && ly <= this._height + 6;
+  }
+
+  handleSnowDrag(lx, ly) {
+    if (!Number.isFinite(lx) || !Number.isFinite(ly) || this._width <= 0 || this._height <= 0) {
+      return { scooped: 0, builtSnowman: false, foundTreasure: false };
+    }
+
+    let scoopedRaw = 0;
+    let maxPrevH = 0;
+    let builtSnowman = false;
+    let foundTreasure = false;
+    let sprayY = ly;
+    let skyAz = 0;
+
+    if (this._skyView.enabled) {
+      const sv = this._skyView;
+      const horizon = this._projectSky(sv.yawDeg, 0);
+      const hy = snap(horizon.sy);
+      if (ly < hy - 12 * PX - 24 || ly > this._height + 16) {
+        return { scooped: 0, builtSnowman: false, foundTreasure: false };
+      }
+      const u = this._unprojectScreen(lx, ly);
+      skyAz = normalizeYaw(u.azDeg);
+      if (skyAz > 160 && skyAz < 200) {
+        return { scooped: 0, builtSnowman: false, foundTreasure: false };
+      }
+      const bin0 = Math.floor(skyAz / 5) % 72;
+      for (let off = -1; off <= 1; off++) {
+        const b = (bin0 + off + 72) % 72;
+        const bAz = b * 5 + 2.5;
+        if (bAz > 160 && bAz < 200) continue;
+        const prevH = this._snowDrift360Cols[b] || 0;
+        if (prevH < 0.12) continue;
+        if (prevH > maxPrevH) maxPrevH = prevH;
+        const falloff = off === 0 ? 1.0 : 0.65;
+        const take = Math.min(prevH, 1.05 * falloff + 0.25);
+        this._snowDrift360Cols[b] = Math.max(0, prevH - take);
+        scoopedRaw += take;
+      }
+      sprayY = hy - Math.max(PX, maxPrevH * PX * 0.6);
+    } else {
+      const groundY = this._getTownGroundY();
+      if (ly < groundY - 12 * PX - 24 || ly > this._height + 16) {
+        return { scooped: 0, builtSnowman: false, foundTreasure: false };
+      }
+      const len = this._snowDriftCols.length;
+      if (len === 0) return { scooped: 0, builtSnowman: false, foundTreasure: false };
+      const c0 = clamp(Math.floor(lx / PX), 0, len - 1);
+      const radiusCols = 4;
+      for (let c = Math.max(0, c0 - radiusCols); c <= Math.min(len - 1, c0 + radiusCols); c++) {
+        const prevH = this._snowDriftCols[c] || 0;
+        if (prevH < 0.12) continue;
+        if (prevH > maxPrevH) maxPrevH = prevH;
+        const falloff = 1 - Math.abs(c - c0) / (radiusCols + 1);
+        const take = Math.min(prevH, 0.95 * falloff + 0.25);
+        this._snowDriftCols[c] = Math.max(0, prevH - take);
+        scoopedRaw += take;
+      }
+      sprayY = groundY - Math.max(PX, maxPrevH * PX * 0.6);
+    }
+
+    if (scoopedRaw <= 0.05) {
+      return { scooped: 0, builtSnowman: false, foundTreasure: false };
+    }
+
+    const scoopedUnits = this._skyView.enabled
+      ? clamp(scoopedRaw * 1.15, 0.8, 3.2)
+      : clamp(scoopedRaw * 0.45, 0.6, 3.2);
+
+    // Flying crisp pixel snow spray particles
+    if (this._skyView.enabled) {
+      this._spawnSnowSpray(lx, sprayY, 7, true, { az: skyAz, el: 1.8 });
+    } else {
+      this._spawnSnowSpray(lx, sprayY, 7, false, null);
+    }
+
+    // Throttled onSnowScoop callback (immediate on first scoop, then every ~130ms while dragging)
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    this._pendingScoopAmount += Math.max(1, Math.round(scoopedUnits));
+    if (nowMs - this._lastScoopCallbackMs >= 130) {
+      const emitAmount = this._pendingScoopAmount;
+      this._pendingScoopAmount = 0;
+      this._lastScoopCallbackMs = nowMs;
+      if (this._onSnowScoop) {
+        try {
+          this._onSnowScoop({ amount: emitAmount, lx, ly });
+        } catch {
+          // Keep canvas resilient if listener throws
+        }
+      }
+    }
+
+    // ~14% chance on deep drifts (>= 3 cells) to pop out a gleaming buried gold star!
+    if (maxPrevH >= 3.0 && this._elapsed - this._lastTreasureAt >= 1.1 && Math.random() < 0.14) {
+      foundTreasure = true;
+      this._lastTreasureAt = this._elapsed;
+      if (this._skyView.enabled) {
+        this._spawnTownBurst360(skyAz, 5, ['#ffe600', '#fff7a8', '#ffffff', '#ff9d00'], 16);
+        this._spawnTownPopup360('★ BURIED STAR! +5★', skyAz, 13, '#ffe600');
+      } else {
+        this._spawnTownBurst(lx, sprayY - PX * 2, ['#ffe600', '#fff7a8', '#ffffff', '#ff9d00'], 16);
+        this._spawnTownPopup('★ BURIED STAR! +5★', lx, sprayY - PX * 7, '#ffe600');
+      }
+      if (this._onSnowTreasure) {
+        try {
+          this._onSnowTreasure({ lx, ly });
+        } catch {
+          // Keep canvas resilient if listener throws
+        }
+      }
+    }
+
+    // Accumulate scoop meter & auto-build a Player-Built 8-Bit Snowman every 10 scooped units!
+    this._snowScoopMeter += scoopedUnits;
+    if (this._snowScoopMeter >= 10) {
+      this._snowScoopMeter -= 10;
+      builtSnowman = true;
+      if (this._skyView.enabled) {
+        this._placeBuiltSnowman360(skyAz, lx, ly);
+      } else {
+        this._placeBuiltSnowmanFlat(lx, ly);
+      }
+    }
+
+    return { scooped: scoopedUnits, builtSnowman, foundTreasure };
+  }
+
+  triggerSnowPlowSweep() {
+    let totalCleared = 0;
+    if (this._skyView.enabled) {
+      for (let b = 0; b < this._snowDrift360Cols.length; b++) {
+        totalCleared += this._snowDrift360Cols[b] || 0;
+        this._snowDrift360Cols[b] = 0;
+      }
+      const sv = this._skyView;
+      const bursts = this._reducedMotion ? 6 : 12;
+      for (let i = 0; i < bursts; i++) {
+        const frac = (i + 0.5) / bursts;
+        const az = normalizeYaw(sv.yawDeg + (frac - 0.5) * sv.fovXDeg * 0.9);
+        if (az > 160 && az < 200) continue;
+        this._spawnTownBurst360(az, 2.2, ['#ffffff', '#cde9ff', '#00f5ff', '#ffe600'], 6);
+      }
+      this._spawnTownPopup360('SNOW PLOW SWEEP!', sv.yawDeg, 16, '#00f5ff');
+    } else {
+      for (let c = 0; c < this._snowDriftCols.length; c++) {
+        totalCleared += this._snowDriftCols[c] || 0;
+        this._snowDriftCols[c] = 0;
+      }
+      const groundY = this._getTownGroundY();
+      const bursts = this._reducedMotion ? 8 : clamp(Math.round(this._width / 95), 10, 28);
+      for (let i = 0; i < bursts; i++) {
+        const sx = ((i + 0.5) / bursts) * this._width;
+        this._spawnSnowSpray(sx, groundY - PX * 2, 5, false, null);
+      }
+      this._spawnTownPopup('SNOW PLOW SWEEP!', this._width * 0.5, groundY - PX * 14, '#00f5ff');
+    }
+    return { clearedCells: Math.round(totalCleared) };
+  }
+
+  getSnowStatus() {
+    if (this._skyView.enabled) {
+      let sum = 0;
+      let landBins = 0;
+      for (let b = 0; b < this._snowDrift360Cols.length; b++) {
+        const az = b * 5 + 2.5;
+        if (az > 160 && az < 200) continue;
+        landBins++;
+        sum += this._snowDrift360Cols[b] || 0;
+      }
+      const avg = landBins > 0 ? sum / landBins : 0;
+      return {
+        depthPct: clamp(Math.round((avg / 6) * 100), 0, 100),
+        piledCells: Math.round(sum),
+        builtSnowmenCount: this._builtSnowmen360.length,
+      };
+    }
+    let sum = 0;
+    const len = this._snowDriftCols.length;
+    for (let c = 0; c < len; c++) {
+      sum += this._snowDriftCols[c] || 0;
+    }
+    const avg = len > 0 ? sum / len : 0;
+    return {
+      depthPct: clamp(Math.round((avg / 7) * 100), 0, 100),
+      piledCells: Math.round(sum),
+      builtSnowmenCount: this._builtSnowmen.length,
+    };
+  }
+
+  handleClick(lx, ly) {
+    if (!this.canvas || !Number.isFinite(lx) || !Number.isFinite(ly)) return false;
+    const rect = this.canvas.getBoundingClientRect();
+    const clientX = rect.left + lx;
+    const clientY = rect.top + ly;
+    if (this.clickFallingGift(clientX, clientY)) return true;
+    if (this.clickSanta(clientX, clientY)) return true;
+    if (this.clickWishLantern(clientX, clientY)) return true;
+    if (this.clickTownProp(clientX, clientY)) return true;
+    if (this.isSnowBandHit(lx, ly)) {
+      const res = this.handleSnowDrag(lx, ly);
+      return Boolean(res && res.scooped > 0);
+    }
+    return false;
   }
 
   setTownUpgrades({ cocoaStand, iceRink, pixelTrain } = {}) {
@@ -1366,6 +1880,7 @@ export class FireworksEngine {
   _findTownPropAt(lx, ly) {
     const pad = 10;
     const groundY = this._getTownGroundY();
+    const maxPropBottomY = groundY - PX;
     // 0. Unclaimed Advent gift pile & [!] badge under the Christmas Tree always wins over carolers
     if (this._hasUnclaimedAdvent) {
       const treeProp = this._townProps.find((p) => p.type === 'tree');
@@ -1379,26 +1894,57 @@ export class FireworksEngine {
         return treeProp;
       }
     }
+    // Leave the bottom snowy sidewalk & snowbank band strictly clear for shoveling
+    if (ly > maxPropBottomY) {
+      return null;
+    }
     // Check live patrolling villagers & carolers next so they remain easy to click near the tree
     for (let i = this._villagers.length - 1; i >= 0; i--) {
       const v = this._villagers[i];
       const vx = v.x;
       const vy = groundY - PX * 11 - (v.jumpY || 0);
-      if (lx >= vx - PX * 6 && lx <= vx + PX * 6 && ly >= vy - PX * 2 && ly <= groundY + PX * 2) {
+      if (lx >= vx - PX * 6 && lx <= vx + PX * 6 && ly >= vy - PX * 2 && ly <= maxPropBottomY) {
         return { type: 'villager', ref: v, cx: vx + PX * 0.5, cy: vy };
       }
     }
-    // Check smallest/most specific props first (upgrade props & snowmen pushed last, then banner, bell, tree)
+    // Check player-built snowmen so tapping one makes it cheer & toss a snowball
+    for (let i = this._builtSnowmen.length - 1; i >= 0; i--) {
+      const sm = this._builtSnowmen[i];
+      if (lx >= sm.x - PX * 6 - pad && lx <= sm.x + PX * 6 + pad && ly >= groundY - PX * 16 - pad && ly <= maxPropBottomY) {
+        return {
+          type: 'snowman',
+          id: sm.id,
+          ref: sm,
+          cx: sm.x,
+          x: sm.x - PX * 6,
+          y: groundY - PX * 15,
+          w: PX * 12,
+          h: PX * 15,
+        };
+      }
+    }
+    // Check smallest/most specific props first (upgrade props & snowmen pushed last, then wing landmarks, banner, bell, tree)
+    const isCompact = this._height <= 500;
     for (let i = this._townProps.length - 1; i >= 0; i--) {
       const p = this._townProps[i];
       const minPadX = Math.max(pad, (48 - p.w) * 0.5);
       const minPadY = Math.max(pad, (48 - p.h) * 0.5);
+      const bottomY = Math.min(p.y + p.h, maxPropBottomY);
       if (
         lx >= p.x - minPadX &&
         lx <= p.x + p.w + minPadX &&
         ly >= p.y - minPadY &&
-        ly <= p.y + p.h + minPadY
+        ly <= bottomY
       ) {
+        // Leave the open walkway beneath the "2027" arch crossbar clear for snow shoveling
+        if (p.type === 'banner') {
+          const crossbarBottom = p.y + (isCompact ? PX * 13 : PX * 15);
+          const innerLeft = p.x + PX * 6;
+          const innerRight = p.x + p.w - PX * 6;
+          if (ly > crossbarBottom && lx > innerLeft && lx < innerRight) {
+            continue;
+          }
+        }
         return p;
       }
     }
@@ -1408,7 +1954,7 @@ export class FireworksEngine {
       const trainH = PX * 9;
       const trainTop = groundY - trainH;
       const padY = Math.max(8, (48 - trainH) * 0.5);
-      if (lx >= this._trainX - 8 && lx <= this._trainX + trainW + 8 && ly >= trainTop - padY && ly <= groundY + padY) {
+      if (lx >= this._trainX - 8 && lx <= this._trainX + trainW + 8 && ly >= trainTop - padY && ly <= maxPropBottomY) {
         return {
           type: 'pixel_train',
           cx: clamp(lx, this._trainX + PX * 4, this._trainX + trainW - PX * 4),
@@ -1423,6 +1969,7 @@ export class FireworksEngine {
     const sv = this._skyView;
     const horizon = this._projectSky(sv.yawDeg, 0);
     const hy = snap(horizon.sy);
+    const maxPropBottomY = hy - PX;
     const U = this._getTownUnit360();
     const pad = 10;
     const maxAz = sv.fovXDeg * 0.65;
@@ -1442,36 +1989,46 @@ export class FireworksEngine {
     }
 
     // 1. Visible villagers & carolers first
-    for (let i = this._villagers360.length - 1; i >= 0; i--) {
-      const v = this._villagers360[i];
-      const p = this._projectSky(v.azDeg, 0);
-      if (Math.abs(p.dAz) > maxAz) continue;
-      const vy = hy - (v.jumpY || 0);
-      if (lx >= p.sx - PX * 6 && lx <= p.sx + PX * 6 && ly >= vy - PX * 13 && ly <= hy + PX * 2) {
-        return { type: 'villager', ref: v, az: v.azDeg, sx: p.sx, hy };
+    if (ly <= maxPropBottomY) {
+      for (let i = this._villagers360.length - 1; i >= 0; i--) {
+        const v = this._villagers360[i];
+        const p = this._projectSky(v.azDeg, 0);
+        if (Math.abs(p.dAz) > maxAz) continue;
+        const vy = hy - (v.jumpY || 0);
+        if (lx >= p.sx - PX * 6 && lx <= p.sx + PX * 6 && ly >= vy - PX * 13 && ly <= maxPropBottomY) {
+          return { type: 'villager', ref: v, az: v.azDeg, sx: p.sx, hy };
+        }
+      }
+
+      // 2. Visible player-built snowmen & town snowmen
+      for (let i = this._builtSnowmen360.length - 1; i >= 0; i--) {
+        const sm = this._builtSnowmen360[i];
+        const p = this._projectSky(sm.azDeg, 0);
+        if (Math.abs(p.dAz) > maxAz) continue;
+        if (lx >= p.sx - PX * 6 - pad && lx <= p.sx + PX * 6 + pad && ly >= hy - PX * 16 - pad && ly <= maxPropBottomY) {
+          return { type: 'snowman', ref: sm, az: sm.azDeg, sx: p.sx, hy };
+        }
+      }
+      for (let i = this._snowmen360.length - 1; i >= 0; i--) {
+        const sm = this._snowmen360[i];
+        const p = this._projectSky(sm.azDeg, 0);
+        if (Math.abs(p.dAz) > maxAz) continue;
+        if (lx >= p.sx - PX * 6 && lx <= p.sx + PX * 6 && ly >= hy - PX * 15 && ly <= maxPropBottomY) {
+          return { type: 'snowman', ref: sm, az: sm.azDeg, sx: p.sx, hy };
+        }
       }
     }
 
-    // 2. Visible snowmen
-    for (let i = this._snowmen360.length - 1; i >= 0; i--) {
-      const sm = this._snowmen360[i];
-      const p = this._projectSky(sm.azDeg, 0);
-      if (Math.abs(p.dAz) > maxAz) continue;
-      if (lx >= p.sx - PX * 6 && lx <= p.sx + PX * 6 && ly >= hy - PX * 15 && ly <= hy + PX * 2) {
-        return { type: 'snowman', ref: sm, az: sm.azDeg, sx: p.sx, hy };
-      }
-    }
-
-    // 3. All 8 iconic festive compass landmarks
+    // 3. All 8 iconic festive compass landmarks (non-bridge capped at hy - PX so snowy promenade stays shovelable)
     const landmarks = [
-      { type: 'bell', az: 0, halfW: 7 * U, top: 38 * U, bot: 2 * U },
-      { type: 'tree', az: 42, halfW: 9 * U, top: 27 * U, bot: 2 * U },
-      { type: 'wheel', az: 90, halfW: 12 * U, top: 26 * U, bot: 2 * U },
-      { type: 'banner', az: 135, halfW: 14 * U, top: 18 * U, bot: 2 * U },
-      { type: 'bridge', az: 180, halfW: 22 * U, top: 21 * U, bot: 8 * U },
-      { type: 'market', az: 225, halfW: 15 * U, top: 16 * U, bot: 2 * U },
-      { type: 'pagoda', az: 270, halfW: 16 * U, top: 27 * U, bot: 2 * U },
-      { type: 'lighthouse', az: 315, halfW: 14 * U, top: 26 * U, bot: 2 * U },
+      { type: 'bell', az: 0, halfW: 7 * U, top: 38 * U, maxBottomY: maxPropBottomY },
+      { type: 'tree', az: 42, halfW: 9 * U, top: 27 * U, maxBottomY: maxPropBottomY },
+      { type: 'wheel', az: 90, halfW: 12 * U, top: 26 * U, maxBottomY: maxPropBottomY },
+      { type: 'banner', az: 135, halfW: 14 * U, top: 18 * U, maxBottomY: maxPropBottomY },
+      { type: 'bridge', az: 180, halfW: 22 * U, top: 21 * U, maxBottomY: hy + 8 * U + pad },
+      { type: 'market', az: 225, halfW: 15 * U, top: 16 * U, maxBottomY: maxPropBottomY },
+      { type: 'pagoda', az: 270, halfW: 16 * U, top: 27 * U, maxBottomY: maxPropBottomY },
+      { type: 'lighthouse', az: 315, halfW: 14 * U, top: 26 * U, maxBottomY: maxPropBottomY },
     ];
     for (const lm of landmarks) {
       const p = this._projectSky(lm.az, 0);
@@ -1480,7 +2037,7 @@ export class FireworksEngine {
         lx >= p.sx - lm.halfW - pad &&
         lx <= p.sx + lm.halfW + pad &&
         ly >= hy - lm.top - pad &&
-        ly <= hy + lm.bot + pad
+        ly <= lm.maxBottomY
       ) {
         return { type: lm.type, az: lm.az, sx: p.sx, hy };
       }
@@ -1490,7 +2047,13 @@ export class FireworksEngine {
 
   _clickSky360Prop(lx, ly) {
     const prop = this._findSky360PropAt(lx, ly);
-    if (!prop) return false;
+    if (!prop) {
+      if (this.isSnowBandHit(lx, ly)) {
+        const res = this.handleSnowDrag(lx, ly);
+        return Boolean(res && res.scooped > 0);
+      }
+      return false;
+    }
     const now = this._elapsed;
 
     if (prop.type === 'tree') {
@@ -1586,7 +2149,8 @@ export class FireworksEngine {
         sm.hopTimer = 0.65;
         let targetAz = normalizeYaw(sm.azDeg + (Math.random() < 0.5 ? 16 : -16));
         let bestDist = Infinity;
-        for (const other of this._snowmen360) {
+        const allSnowmen360 = [...this._snowmen360, ...this._builtSnowmen360];
+        for (const other of allSnowmen360) {
           if (other === sm) continue;
           const d = Math.abs(shortestDelta(sm.azDeg, other.azDeg));
           if (d < bestDist && d <= 48) {
@@ -1606,8 +2170,11 @@ export class FireworksEngine {
           age: 0,
           life: clamp(Math.abs(deltaAz) / 36, 0.5, 0.95),
         });
+        if (sm.isPlayerBuilt) {
+          this._spawnTownBurst360(sm.azDeg, 5, ['#00f5ff', '#ffe600', '#ffffff'], 12);
+        }
       }
-      this._spawnTownPopup360('SNOWBALL!', prop.az, 12, '#ffffff');
+      this._spawnTownPopup360(sm && sm.isPlayerBuilt ? 'SNOWMAN CHEER!' : 'SNOWBALL!', prop.az, 12, sm && sm.isPlayerBuilt ? '#00f5ff' : '#ffffff');
       this._notifyTownInteract('snowman');
       return true;
     }
@@ -1640,7 +2207,13 @@ export class FireworksEngine {
       return this._clickSky360Prop(lx, ly);
     }
     const prop = this._findTownPropAt(lx, ly);
-    if (!prop) return false;
+    if (!prop) {
+      if (this.isSnowBandHit(lx, ly)) {
+        const res = this.handleSnowDrag(lx, ly);
+        return Boolean(res && res.scooped > 0);
+      }
+      return false;
+    }
 
     const now = this._elapsed;
     if (prop.type === 'tree') {
@@ -1713,6 +2286,47 @@ export class FireworksEngine {
       return true;
     }
 
+    if (prop.type === 'market_gazebo') {
+      this._landmarkGlowUntil.market = now + 2.4;
+      for (let i = 0; i < 6; i++) {
+        this._plazaSteamPuffs.push({
+          x: prop.cx + rand(-PX * 6, PX * 6),
+          y: prop.groundY - PX * 8,
+          vx: rand(-10, 12),
+          vy: rand(-38, -20),
+          age: 0,
+          life: rand(0.9, 1.5),
+          color: i % 2 === 0 ? '#ffffff' : '#ffe6cc',
+        });
+      }
+      this._spawnTownPopup('WINTER MARKET!', prop.cx, prop.y - PX * 4, '#ffe66d');
+      this._spawnTownBurst(prop.cx, prop.y + PX * 5, ['#ffe600', '#ff3b7f', '#ffffff', '#39ff14'], 16);
+      this._spawnRocket(
+        clamp(prop.cx, PX * 10, this._width - PX * 10),
+        clamp(this._skylineTopPx - PX * 14, this._height * 0.14, this._height * 0.36),
+        'heart',
+        false,
+        1.25
+      );
+      this._notifyTownInteract('market');
+      return true;
+    }
+
+    if (prop.type === 'toy_workshop') {
+      this._landmarkGlowUntil.lighthouse = now + 2.4;
+      this._spawnTownPopup('TOY WORKSHOP!', prop.cx, prop.y - PX * 4, '#00f5ff');
+      this._spawnTownBurst(prop.cx, prop.y + PX * 5, ['#ff2e55', '#ffffff', '#ffe600', '#00f5ff'], 18);
+      this._spawnRocket(
+        clamp(prop.cx, PX * 10, this._width - PX * 10),
+        clamp(this._skylineTopPx - PX * 15, this._height * 0.14, this._height * 0.35),
+        'crown',
+        false,
+        1.3
+      );
+      this._notifyTownInteract('lighthouse');
+      return true;
+    }
+
     if (prop.type === 'cocoa_stand') {
       this._cocoaBoostUntil = now + 2.4;
       for (let i = 0; i < 6; i++) {
@@ -1763,12 +2377,15 @@ export class FireworksEngine {
       const sm = prop.ref;
       if (sm) {
         sm.hopTimer = 0.65;
-        // Aim snowball toward another snowman if present, else arc playfully across plaza
-        const others = this._snowmen.filter((o) => o !== sm);
-        const target = others.length > 0 ? pick(others) : { x: sm.x + (sm.x < this._width * 0.5 ? 140 : -140), y: sm.y };
+        // Aim snowball toward another nearby snowman if present, else arc playfully across plaza
+        const allSnowmen = [...this._snowmen, ...this._builtSnowmen];
+        const nearby = allSnowmen.filter((o) => o !== sm && Math.abs(o.x - sm.x) <= 720);
+        const others = nearby.length > 0 ? nearby : allSnowmen.filter((o) => o !== sm);
+        const target = others.length > 0 ? pick(others) : { x: sm.x + (sm.x < this._width * 0.5 ? 160 : -160), y: sm.y };
         const startX = sm.x;
         const startY = sm.y - PX * 7;
-        const endX = clamp(target.x + rand(-PX * 2, PX * 2), PX * 4, this._width - PX * 4);
+        const clampedDelta = clamp(target.x - startX, -620, 620);
+        const endX = clamp(startX + clampedDelta + rand(-PX * 2, PX * 2), PX * 4, this._width - PX * 4);
         const endY = this._getTownGroundY() - PX * 3;
         this._snowballs.push({
           sourceRef: sm,
@@ -1780,10 +2397,13 @@ export class FireworksEngine {
           y: startY,
           age: 0,
           life: clamp(Math.abs(endX - startX) / 260, 0.5, 0.95),
-          arcH: clamp(Math.abs(endX - startX) * 0.38, 70, 160),
+          arcH: clamp(Math.abs(endX - startX) * 0.36, 70, 160),
         });
+        if (sm.isPlayerBuilt) {
+          this._spawnTownBurst(sm.x, sm.y - PX * 8, ['#00f5ff', '#ffe600', '#ffffff'], 12);
+        }
       }
-      this._spawnTownPopup('SNOWBALL!', prop.cx, prop.y - PX * 4, '#ffffff');
+      this._spawnTownPopup(sm && sm.isPlayerBuilt ? 'SNOWMAN CHEER!' : 'SNOWBALL!', prop.cx, prop.y - PX * 4, sm && sm.isPlayerBuilt ? '#00f5ff' : '#ffffff');
       this._notifyTownInteract('snowman');
       return true;
     }
@@ -1816,13 +2436,15 @@ export class FireworksEngine {
     }
   }
 
-  setSkyView({ enabled, yawDeg = 0, pitchDeg = 14, fovXDeg = 72, fovYDeg = 58 } = {}) {
+  setSkyView({ enabled, yawDeg = 0, pitchDeg, fovXDeg = 72, fovYDeg = 58 } = {}) {
     const prevEnabled = this._skyView.enabled;
     const nextEnabled = Boolean(enabled);
     const nextYaw = normalizeYaw(Number.isFinite(yawDeg) ? yawDeg : 0);
-    const nextPitch = clamp(Number.isFinite(pitchDeg) ? pitchDeg : 14, -12, 82);
-    const nextFovX = clamp(Number.isFinite(fovXDeg) ? fovXDeg : 72, 30, 130);
+    const nextFovX = clamp(Number.isFinite(fovXDeg) ? fovXDeg : 72, 30, 175);
     const nextFovY = clamp(Number.isFinite(fovYDeg) ? fovYDeg : 58, 24, 120);
+    // Dynamic minimum pitch matching sky-sensor.js so el=0° horizon sits flush near bottom snowy plaza (sy ≈ 0.94*H)
+    const minPitch = clamp(nextFovY * 0.44, 18, 36);
+    const nextPitch = clamp(Number.isFinite(pitchDeg) ? pitchDeg : minPitch, minPitch, 82);
 
     this._skyView.enabled = nextEnabled;
     this._skyView.yawDeg = nextYaw;
@@ -1831,13 +2453,13 @@ export class FireworksEngine {
     this._skyView.fovYDeg = nextFovY;
 
     if (nextEnabled && !prevEnabled) {
-      // Smoothly spawn globe-orbiting Santa nearby so users spot him quickly!
+      // Smoothly spawn globe-orbiting Santa nearby at calm angular velocity (~9.5-11.5°/s)
       if (!this._santa360.active) {
         this._santa360.active = true;
         this._santa360.azDeg = normalizeYaw(nextYaw + 26);
-        this._santa360.baseElDeg = clamp(nextPitch + 8, 24, 44);
+        this._santa360.baseElDeg = clamp(nextPitch + 8, 26, 46);
         this._santa360.elDeg = this._santa360.baseElDeg;
-        this._santa360.speedDegPerSec = 14;
+        this._santa360.speedDegPerSec = rand(9.5, 11.5);
         this._santa360.direction = 'ltr';
         this._santa360.age = 0;
         this._santa360.hopTimer = 0;
@@ -1906,9 +2528,9 @@ export class FireworksEngine {
   _initSkyDomeData() {
     const rng = createRng(20262027);
 
-    // 180 deterministic spherical stars across (0..360° az, 4..88° el)
+    // 260 deterministic spherical stars across (0..360° az, 4..88° el) for lush ultrawide panoramas
     this._skyStars = [];
-    for (let i = 0; i < 180; i++) {
+    for (let i = 0; i < 260; i++) {
       this._skyStars.push({
         azDeg: rng() * 360,
         elDeg: 4 + rng() * 84,
@@ -1921,8 +2543,8 @@ export class FireworksEngine {
 
     // Subtle pixelated Milky Way ribbon arcing diagonally overhead
     this._milkyWay = [];
-    for (let i = 0; i < 62; i++) {
-      const az = (i / 62) * 360 + (rng() - 0.5) * 6;
+    for (let i = 0; i < 76; i++) {
+      const az = (i / 76) * 360 + (rng() - 0.5) * 6;
       const el = 48 + Math.sin(((az - 30) * Math.PI) / 180) * 24 + (rng() - 0.5) * 14;
       if (el < 8 || el > 88) continue;
       this._milkyWay.push({
@@ -2015,23 +2637,25 @@ export class FireworksEngine {
       }
     }
 
-    // 360° Cozy glowing streetlamps along the snowy promenade
-    this._streetlamps360 = [14, 28, 56, 72, 108, 120, 152, 208, 242, 252, 290, 302, 330, 346];
+    // 360° Cozy glowing streetlamps along the snowy promenade (18 lamps for lush panoramic views)
+    this._streetlamps360 = [12, 26, 54, 68, 80, 104, 118, 150, 158, 202, 212, 238, 250, 260, 286, 298, 328, 344];
 
-    // 360° Snowmen around the compass
-    const snowmanAzimuths = [20, 62, 114, 154, 206, 246, 296, 338];
+    // 360° Snowmen around the compass (10 snowmen outside South Bay)
+    const snowmanAzimuths = [20, 62, 110, 152, 206, 242, 256, 294, 336, 352];
     this._snowmen360 = snowmanAzimuths.map((azDeg, idx) => ({
       id: `sm360-${idx}`,
       azDeg,
-      hatStyle: idx % 2 === 0 ? 'santa' : 'top',
+      hatStyle: idx % 3 === 0 ? 'santa' : idx % 3 === 1 ? 'top' : 'beanie',
       scarfColor: HOLIDAY_LIGHT_COLORS[idx % HOLIDAY_LIGHT_COLORS.length],
       hopTimer: 0,
     }));
 
-    // 360° Villagers & singing carolers (22 total; carolers near NE Tree, SE 2027 Arch, NW Workshop)
+    // 360° Villagers & singing carolers (30 total for vibrant 135°+ panoramic views)
     const coatColors = ['#ff2e55', '#00b8cc', '#39ff14', '#c85cff', '#ff7a00', '#ffe600'];
-    const carolerAzimuths = [36, 47, 50, 128, 141, 145, 309, 322];
-    const strollerAzimuths = [8, 24, 60, 76, 104, 118, 156, 204, 236, 248, 286, 300, 332, 349];
+    const carolerAzimuths = [34, 46, 50, 126, 141, 145, 219, 232, 308, 322];
+    const strollerAzimuths = [
+      6, 18, 29, 58, 74, 84, 102, 116, 155, 205, 214, 246, 254, 264, 284, 298, 304, 330, 342, 354,
+    ];
     this._villagers360 = [];
     carolerAzimuths.forEach((azDeg, idx) => {
       this._villagers360.push({
@@ -2067,9 +2691,9 @@ export class FireworksEngine {
       });
     });
 
-    // 28 floating glowing 8-bit sky lanterns drifting gently across the 360° night dome
+    // 32 floating glowing 8-bit sky lanterns drifting gently across the 360° night dome
     this._skyLanterns360 = [];
-    for (let i = 0; i < 28; i++) {
+    for (let i = 0; i < 32; i++) {
       this._skyLanterns360.push({
         azDeg: rng() * 360,
         elDeg: 10 + rng() * 62,
@@ -2081,6 +2705,10 @@ export class FireworksEngine {
         size: rng() < 0.3 ? 2 : 1,
       });
     }
+
+    // Initialize 360° snowdrifts (72 angular bins) and world-anchored spherical snowfield
+    this._initSnowDrifts360();
+    this._buildSnowflakes360();
   }
 
   _syncSanta360Projection() {
@@ -2249,9 +2877,9 @@ export class FireworksEngine {
       const s = this._santa360;
       s.active = true;
       s.direction = dir;
-      s.speedDegPerSec = dir === 'ltr' ? 14 : -14;
+      s.speedDegPerSec = (dir === 'ltr' ? 1 : -1) * rand(9.5, 11.5);
       s.azDeg = normalizeYaw(this._skyView.yawDeg + (dir === 'ltr' ? -18 : 18));
-      s.baseElDeg = clamp(this._skyView.pitchDeg + 4, 18, 52);
+      s.baseElDeg = clamp(this._skyView.pitchDeg + 4, 24, 52);
       s.elDeg = s.baseElDeg;
       s.age = 0;
       s.hopTimer = 0;
@@ -2724,6 +3352,7 @@ export class FireworksEngine {
 
     this._skylineTopPx = Math.max(PX * 16, highestRoofRow * PX);
     this._farSkylineTopPx = Math.max(PX * 16, highestFarRoofRow * PX);
+    this._initSnowDriftsFlat(true);
     this._buildTownProps();
     this._buildSnowflakes();
   }
@@ -2732,17 +3361,23 @@ export class FireworksEngine {
     const cols = this._cols;
     const isNarrow = this._width < 540;
     const isCompact = this._height <= 500;
+    const isWide = this._width >= 1500;
+    const hasWings = this._width >= 1600;
     const groundRow = this._getTownGroundRow();
     const groundY = groundRow * PX;
+    const centerCol = Math.round(cols * 0.5);
 
-    // 1. Giant Decorated Christmas Tree (left-center plaza landmark, ~2x bigger)
+    // 1. Giant Decorated Christmas Tree (left-center plaza landmark, balanced pixel-capped spacing on ultrawide!)
     const treeHeightCells = isCompact ? 22 : isNarrow ? 30 : 39;
     const treeBaseCells = isCompact ? 17 : isNarrow ? 20 : 28;
-    const treeCenterCol = clamp(
-      Math.round(cols * (isNarrow ? 0.14 : 0.17)),
-      Math.ceil(treeBaseCells * 0.5) + 1,
-      Math.max(10, cols - 10)
-    );
+    const coreOffsetCols = clamp(Math.round(cols * 0.25), 96, 128);
+    const treeCenterCol = isWide
+      ? clamp(centerCol - coreOffsetCols, Math.ceil(treeBaseCells * 0.5) + 4, Math.max(10, centerCol - 48))
+      : clamp(
+          Math.round(cols * (isNarrow ? 0.14 : 0.17)),
+          Math.ceil(treeBaseCells * 0.5) + 1,
+          Math.max(10, cols - 10)
+        );
     const treeCx = treeCenterCol * PX;
     const treeBaseW = treeBaseCells * PX;
     const treeTopY = groundY - treeHeightCells * PX;
@@ -2760,15 +3395,17 @@ export class FireworksEngine {
       h: (treeHeightCells + 5) * PX,
     };
 
-    // 2. Town Hall Clock Tower with Live Countdown Clock & Swinging Holiday Bell (right-center, ~2x bigger)
+    // 2. Town Hall Clock Tower with Live Countdown Clock & Swinging Holiday Bell (right-center)
     const towerHeightCells = isCompact ? 24 : isNarrow ? 37 : 47;
     const towerBodyCells = isCompact ? 12 : isNarrow ? 14 : 18;
     const spireExtra = towerBodyCells <= 14 ? 7 : 10;
-    const towerCenterCol = clamp(
-      Math.round(cols * (isNarrow ? 0.86 : 0.83)),
-      10,
-      Math.max(10, cols - Math.ceil(towerBodyCells * 0.5) - 2)
-    );
+    const towerCenterCol = isWide
+      ? clamp(centerCol + coreOffsetCols, Math.min(cols - 10, centerCol + 48), Math.max(10, cols - Math.ceil(towerBodyCells * 0.5) - 4))
+      : clamp(
+          Math.round(cols * (isNarrow ? 0.86 : 0.83)),
+          10,
+          Math.max(10, cols - Math.ceil(towerBodyCells * 0.5) - 2)
+        );
     const towerCx = towerCenterCol * PX;
     const towerW = (towerBodyCells + 4) * PX;
     const towerTopY = groundY - towerHeightCells * PX;
@@ -2788,8 +3425,8 @@ export class FireworksEngine {
       h: (towerHeightCells + spireExtra) * PX,
     };
 
-    // 3. Glowing "2027" Festive Arch / Banner spanning town square (~2x bigger)
-    const bannerCx = Math.round(cols * 0.5) * PX;
+    // 3. Glowing "2027" Festive Arch / Banner spanning town square
+    const bannerCx = centerCol * PX;
     const bannerSpanCells = isCompact
       ? clamp(Math.floor(cols * 0.28), 34, 46)
       : isNarrow
@@ -2812,39 +3449,182 @@ export class FireworksEngine {
       h: bannerH + PX * 3,
     };
 
-    // 4. Cute 8-Bit Snowmen along the snowy plaza (generous 48x60px touch hitboxes)
-    const snowmanFracs = isNarrow ? [0.28, 0.72] : [0.07, 0.34, 0.66];
-    this._snowmen = snowmanFracs.map((frac, idx) => {
-      const sx = clamp(Math.round(cols * frac), 6, Math.max(7, cols - 7)) * PX;
-      const sm = {
-        id: `snowman-${idx}`,
-        x: sx,
-        y: groundY,
-        hatStyle: idx % 2 === 0 ? 'top' : 'santa',
-        scarfColor: idx === 0 ? '#ff3b7f' : idx === 1 ? '#00f5ff' : '#39ff14',
-        hopTimer: 0,
+    // 3b. Wide / Ultrawide Wing District Landmarks (>= 1600px) & Decorated Plaza Evergreen Pines
+    const wingProps = [];
+    let marketGazeboProp = null;
+    let toyWorkshopProp = null;
+    this._plazaPines = [];
+
+    if (hasWings) {
+      // Left Wing: Cozy Festive Winter Market Gazebo (striped awning, warm lights, steaming cocoa barrels, clickable!)
+      const gazeboW = (isCompact ? 22 : 28) * PX;
+      const gazeboH = (isCompact ? 18 : 24) * PX;
+      const leftZoneMax = treeProp.x - PX * 8;
+      const marketCx = snap(clamp(Math.round(leftZoneMax * 0.5), gazeboW * 0.5 + PX * 6, Math.max(gazeboW * 0.5 + PX * 6, leftZoneMax - gazeboW * 0.5)));
+      marketGazeboProp = {
+        type: 'market_gazebo',
+        id: 'market_gazebo',
+        cx: marketCx,
+        groundY,
+        x: marketCx - gazeboW * 0.5,
+        y: groundY - gazeboH,
+        w: gazeboW,
+        h: gazeboH,
       };
-      return sm;
-    });
+      wingProps.push(marketGazeboProp);
 
-    // 5. Cozy ornate pixel streetlamps framing the plaza
-    const lampFracs = isNarrow ? [0.035, 0.965] : [0.03, 0.28, 0.72, 0.97];
-    this._streetlamps = lampFracs.map((frac) => clamp(Math.round(cols * frac), 3, Math.max(4, cols - 4)) * PX);
+      // Right Wing: North Pole Toy Workshop / Candy-Cane Gazebo (glowing windows, festive beacon, clickable!)
+      const workshopW = (isCompact ? 24 : 30) * PX;
+      const workshopH = (isCompact ? 21 : 28) * PX;
+      const rightZoneMin = bellProp.x + bellProp.w + PX * 8;
+      const workshopCx = snap(clamp(Math.round((rightZoneMin + this._width) * 0.5), Math.min(this._width - workshopW * 0.5 - PX * 6, rightZoneMin + workshopW * 0.5), this._width - workshopW * 0.5 - PX * 6));
+      toyWorkshopProp = {
+        type: 'toy_workshop',
+        id: 'toy_workshop',
+        cx: workshopCx,
+        groundY,
+        x: workshopCx - workshopW * 0.5,
+        y: groundY - workshopH,
+        w: workshopW,
+        h: workshopH,
+      };
+      wingProps.push(toyWorkshopProp);
 
-    // 6. Festive Villagers & Carolers (Santa hats or knit beanies, winter coats, scarves, lanterns/songbooks)
-    const villagerCount = isNarrow ? 5 : clamp(Math.floor(cols / 36), 7, 11);
-    const carolerCount = isNarrow ? 2 : 3;
+      // Extra decorated Plaza Evergreen Pines framing left & right holiday wings
+      const pineCandidates = [];
+      if (this._width >= 2400) {
+        pineCandidates.push(
+          { x: Math.round(marketGazeboProp.x * 0.45), hCells: 18 },
+          { x: Math.round((marketGazeboProp.x + marketGazeboProp.w + treeProp.x) * 0.5), hCells: 16 },
+          { x: Math.round((bellProp.x + bellProp.w + toyWorkshopProp.x) * 0.5), hCells: 16 },
+          { x: Math.round((toyWorkshopProp.x + toyWorkshopProp.w + this._width) * 0.5), hCells: 18 }
+        );
+        if (this._width >= 3000) {
+          pineCandidates.push(
+            { x: Math.round(marketGazeboProp.x * 0.18), hCells: 14 },
+            { x: Math.round(this._width - marketGazeboProp.x * 0.18), hCells: 14 }
+          );
+        }
+      } else {
+        pineCandidates.push(
+          { x: Math.round(PX * 12), hCells: 15 },
+          { x: Math.round(this._width - PX * 12), hCells: 15 }
+        );
+      }
+      for (let pi = 0; pi < pineCandidates.length; pi++) {
+        const pc = pineCandidates[pi];
+        const px = snap(clamp(pc.x, PX * 8, this._width - PX * 8));
+        const collides = [treeProp, bellProp, bannerProp, ...wingProps].some(
+          (lp) => px >= lp.x - PX * 5 && px <= lp.x + lp.w + PX * 5
+        );
+        if (!collides) {
+          this._plazaPines.push({
+            x: px,
+            hCells: isCompact ? Math.max(12, pc.hCells - 4) : pc.hCells,
+            phase: pi * 1.7,
+          });
+        }
+      }
+    }
+
+    const majorLandmarks = [treeProp, bellProp, bannerProp, ...wingProps];
+    const isNearMajorLandmark = (px, marginPx) =>
+      majorLandmarks.some((lp) => px >= lp.x - marginPx && px <= lp.x + lp.w + marginPx);
+
+    // 4. Cute 8-Bit Snowmen along the snowy plaza (3 on desktop, scaling up to 7 on 3440px ultrawide!)
+    if (isWide) {
+      const targetSnowmen = clamp(Math.round(this._width / 480), 4, 7);
+      const smScarfPool = ['#ff3b7f', '#00f5ff', '#39ff14', '#ffe600', '#c85cff', '#ff7a00', '#ff3b7f'];
+      const smHats = ['top', 'santa', 'beanie', 'elf'];
+      this._snowmen = [];
+      for (let i = 0; i < targetSnowmen; i++) {
+        const frac = (i + 0.5) / targetSnowmen;
+        let sx = snap(clamp(Math.round(this._width * frac), PX * 10, this._width - PX * 10));
+        // Nudge slightly if sitting directly on top of a landmark doorway center
+        if (isNearMajorLandmark(sx, PX * 2)) {
+          const leftTry = snap(clamp(sx - PX * 16, PX * 10, this._width - PX * 10));
+          const rightTry = snap(clamp(sx + PX * 16, PX * 10, this._width - PX * 10));
+          if (!isNearMajorLandmark(leftTry, PX * 2)) sx = leftTry;
+          else if (!isNearMajorLandmark(rightTry, PX * 2)) sx = rightTry;
+        }
+        this._snowmen.push({
+          id: `snowman-${i}`,
+          x: sx,
+          y: groundY,
+          hatStyle: smHats[i % smHats.length],
+          scarfColor: smScarfPool[i % smScarfPool.length],
+          hopTimer: 0,
+        });
+      }
+    } else {
+      const snowmanFracs = isNarrow ? [0.28, 0.72] : [0.07, 0.34, 0.66];
+      this._snowmen = snowmanFracs.map((frac, idx) => {
+        const sx = clamp(Math.round(cols * frac), 6, Math.max(7, cols - 7)) * PX;
+        return {
+          id: `snowman-${idx}`,
+          x: sx,
+          y: groundY,
+          hatStyle: idx % 2 === 0 ? 'top' : 'santa',
+          scarfColor: idx === 0 ? '#ff3b7f' : idx === 1 ? '#00f5ff' : '#39ff14',
+          hopTimer: 0,
+        };
+      });
+    }
+
+    // Remap any player-built snowmen smoothly to current viewport width & groundY
+    for (const bsm of this._builtSnowmen) {
+      if (Number.isFinite(bsm.xNorm)) {
+        bsm.x = snap(clamp(bsm.xNorm * this._width, PX * 8, Math.max(PX * 10, this._width - PX * 8)));
+      }
+      bsm.y = groundY;
+    }
+
+    // 5. Cozy ornate pixel streetlamps framing the plaza (every ~235-255px on wide/ultrawide!)
+    if (isNarrow) {
+      this._streetlamps = [0.035, 0.965].map((frac) => clamp(Math.round(cols * frac), 3, Math.max(4, cols - 4)) * PX);
+    } else if (isWide) {
+      const lampCount = clamp(Math.round(this._width / 245), 6, 15);
+      this._streetlamps = [];
+      for (let i = 0; i < lampCount; i++) {
+        const frac = lampCount === 1 ? 0.5 : i / (lampCount - 1);
+        let lx = snap(clamp(PX * 10 + frac * Math.max(PX * 10, this._width - PX * 20), PX * 5, this._width - PX * 6));
+        if (majorLandmarks.some((lp) => Math.abs(lx - lp.cx) < PX * 10)) {
+          lx = snap(clamp(lx + (i % 2 === 0 ? -PX * 14 : PX * 14), PX * 5, this._width - PX * 6));
+        }
+        this._streetlamps.push(lx);
+      }
+    } else {
+      const lampFracs = [0.03, 0.28, 0.72, 0.97];
+      this._streetlamps = lampFracs.map((frac) => clamp(Math.round(cols * frac), 3, Math.max(4, cols - 4)) * PX);
+    }
+
+    // 6. Festive Villagers & Caroler Choirs (scales proportionally up to ~24 lively villagers on 3440px!)
+    const villagerCount = isNarrow ? 5 : clamp(Math.round(this._width / 145), 8, 24);
+    const carolerAnchors = [treeCx];
+    if (marketGazeboProp) carolerAnchors.push(marketGazeboProp.cx);
+    if (toyWorkshopProp) carolerAnchors.push(toyWorkshopProp.cx);
+    const carolerCount = isNarrow ? 2 : hasWings ? Math.min(9, carolerAnchors.length * 3) : 3;
     const coatColors = ['#ff2e55', '#00b8cc', '#39ff14', '#c85cff', '#ff7a00', '#ffe600'];
     this._villagers = [];
     for (let i = 0; i < villagerCount; i++) {
       const isCaroler = i < carolerCount;
-      const baseX = isCaroler
-        ? clamp(
-            treeCx + (i - (carolerCount - 1) / 2) * PX * 6 + (isNarrow ? PX * 2 : PX * 10),
-            PX * 6,
-            this._width - PX * 6
-          )
-        : rand(PX * 6, Math.max(PX * 10, this._width - PX * 6));
+      let baseX;
+      if (isCaroler) {
+        const groupIdx = hasWings ? Math.floor(i / 3) % carolerAnchors.length : 0;
+        const memberIdx = hasWings ? i % 3 : i;
+        const groupSize = hasWings ? 3 : carolerCount;
+        const anchorX = carolerAnchors[groupIdx];
+        baseX = clamp(
+          anchorX + (memberIdx - (groupSize - 1) / 2) * PX * 6 + (isNarrow ? PX * 2 : PX * 10),
+          PX * 6,
+          this._width - PX * 6
+        );
+      } else {
+        const strollerIdx = i - carolerCount;
+        const strollerTotal = Math.max(1, villagerCount - carolerCount);
+        const sliceX = ((strollerIdx + 0.5) / strollerTotal) * this._width;
+        baseX = clamp(sliceX + rand(-this._width * 0.04, this._width * 0.04), PX * 6, Math.max(PX * 10, this._width - PX * 6));
+      }
       this._villagers.push({
         x: baseX,
         dir: i % 2 === 0 ? 1 : -1,
@@ -2862,7 +3642,7 @@ export class FireworksEngine {
     }
 
     // Store clickable bounding boxes (larger props first; snowmen pushed last so they win overlaps)
-    this._townProps = [treeProp, bellProp, bannerProp];
+    this._townProps = [treeProp, bellProp, bannerProp, ...wingProps];
     for (const sm of this._snowmen) {
       this._townProps.push({
         type: 'snowman',
@@ -2893,6 +3673,7 @@ export class FireworksEngine {
     if (this._width <= 0 || this._height <= 0) return;
 
     const isNarrow = this._width < 540;
+    const isWide = this._width >= 1500;
     const isCompact = this._height <= 500;
     const groundY = this._getTownGroundY();
     const treeProp = this._townProps.find((p) => p.type === 'tree');
@@ -2901,13 +3682,15 @@ export class FireworksEngine {
     const snowmen = this._snowmen || [];
 
     if (this._townUpgrades.cocoaStand) {
-      // Cozy Hot Cocoa Booth cleanly tucked in left-middle plaza (~0.24-0.27 on wide)
+      // Cozy Hot Cocoa Booth cleanly tucked between Tree & Banner on desktop/ultrawide
       const boothCellsW = isCompact ? 11 : 13;
       const boothCellsH = isCompact ? 9 : 11;
       const boothW = boothCellsW * PX;
       const boothH = boothCellsH * PX;
       let cx = Math.round(this._width * (isNarrow ? 0.23 : 0.265));
-      if (treeProp && !isNarrow && snowmen.length >= 2) {
+      if (isWide && treeProp && bannerProp) {
+        cx = Math.round((treeProp.x + treeProp.w + bannerProp.x) * 0.5);
+      } else if (treeProp && !isNarrow && snowmen.length >= 2) {
         const leftBound = treeProp.x + treeProp.w + PX * 2;
         const rightBound = snowmen[1].x - PX * 8;
         if (rightBound - leftBound >= boothW * 0.7) {
@@ -2932,12 +3715,14 @@ export class FireworksEngine {
     }
 
     if (this._townUpgrades.iceRink) {
-      // Shimmering icy-cyan pixel skating patch along center-right plaza (~0.60-0.62 on wide when space allows)
+      // Shimmering icy-cyan pixel skating patch along center-right plaza
       const rinkCellsW = isCompact ? 14 : isNarrow ? 14 : 18;
       const rinkW = rinkCellsW * PX;
       const rinkH = PX * (isCompact ? 5 : 6);
       let cx = Math.round(this._width * (isNarrow ? 0.78 : 0.615));
-      if (!isNarrow && bannerProp && bellProp && snowmen.length >= 3) {
+      if (isWide && bannerProp && bellProp) {
+        cx = Math.round((bannerProp.x + bannerProp.w + bellProp.x) * 0.5);
+      } else if (!isNarrow && bannerProp && bellProp && snowmen.length >= 3) {
         const gapLeft = bannerProp.x + bannerProp.w + PX;
         const gapRight = snowmen[2].x - PX * 7;
         const altLeft = snowmen[2].x + PX * 7;
@@ -2973,23 +3758,30 @@ export class FireworksEngine {
 
   _buildSnowflakes() {
     const area = Math.max(1, this._width * this._height);
-    const baseTarget = clamp(Math.round(area / 14500), 48, 92);
+    // Raise cap smoothly up to 220 normal / 340 blizzard on ultrawide displays
+    const baseTarget = clamp(Math.round(area / 15500), 54, 220);
     const isBlizzard = this._weather === 'blizzard';
     const isGolden = this._weather === 'golden';
-    const target = isBlizzard ? Math.min(168, Math.round(baseTarget * 1.85)) : baseTarget;
+    const target = isBlizzard ? Math.min(340, Math.round(baseTarget * 1.65)) : baseTarget;
     const goldPalette = ['#ffe66d', '#fff7a8', '#ffffff', '#ffe600'];
+    const bgSnowPalette = ['#9ec7f5', '#b9dcff', '#8fbce8'];
     this._snowflakes = [];
     for (let i = 0; i < target; i++) {
+      // Split flat falling snow into background (behind buildings) & foreground (collides with snowdrifts!)
+      const isBg = i % 5 < 2;
+      const baseVy = isBlizzard ? rand(62, 118) : isGolden ? rand(20, 44) : rand(18, 46);
       this._snowflakes.push({
+        layer: isBg ? 'bg' : 'fg',
         x: rand(0, this._width),
         y: rand(0, this._height),
-        vx: isBlizzard ? rand(110, 195) : 0,
-        vy: isBlizzard ? rand(62, 118) : isGolden ? rand(20, 44) : rand(18, 46),
-        swayAmp: isBlizzard ? rand(4, 10) : rand(8, 22),
+        vx: isBlizzard ? rand(110, 195) * (isBg ? 0.72 : 1) : 0,
+        vy: baseVy * (isBg ? 0.68 : 1),
+        swayAmp: (isBlizzard ? rand(4, 10) : rand(8, 22)) * (isBg ? 0.7 : 1),
         swayFreq: rand(0.9, 2.1),
         phase: rand(0, Math.PI * 2),
-        size: isGolden ? (Math.random() < 0.34 ? 2 : 1) : Math.random() < 0.22 ? 2 : 1,
-        color: isGolden ? pick(goldPalette) : pick(SNOW_COLORS),
+        size: isBg ? 1 : isGolden ? (Math.random() < 0.34 ? 2 : 1) : Math.random() < 0.24 ? 2 : 1,
+        alpha: isBg ? 0.68 : 1,
+        color: isGolden ? pick(goldPalette) : isBg ? pick(bgSnowPalette) : pick(SNOW_COLORS),
       });
     }
   }
@@ -2999,7 +3791,7 @@ export class FireworksEngine {
     const highestTopPx = Math.min(this._skylineTopPx, this._farSkylineTopPx || this._skylineTopPx);
     const maxStarRow = Math.max(6, Math.floor(highestTopPx / PX) - 3);
     const areaCells = this._cols * maxStarRow;
-    const count = clamp(Math.floor(areaCells / 260), 32, 115);
+    const count = clamp(Math.floor(areaCells / 260), 32, 240);
 
     // Position crescent moon in upper right, safely below top HUD bar
     const moonX = clamp(Math.floor(this._cols * 0.84), 8, Math.max(8, this._cols - 18));
@@ -4756,47 +5548,103 @@ export class FireworksEngine {
     const t = this._elapsed;
     const speedFactor = this._reducedMotion ? 0.45 : 1;
     const isBlizzard = this._weather === 'blizzard';
+    const groundYFlat = this._getTownGroundY();
 
-    // 1. Falling crisp pixel snowflakes (flat & 360° sky)
-    const activeCount = this._reducedMotion ? Math.floor(this._snowflakes.length * 0.55) : this._snowflakes.length;
-    for (let i = 0; i < activeCount; i++) {
-      const sf = this._snowflakes[i];
-      sf.y += sf.vy * speedFactor * dt;
-      if (isBlizzard && sf.vx) {
-        sf.x += sf.vx * speedFactor * dt;
-        if (sf.x > this._width + PX * 3) sf.x = -PX * 3;
-      }
-      if (sf.y > this._height + PX * 2) {
-        sf.y = -PX * 2;
-        sf.x = rand(0, this._width);
-      }
-    }
-
-    // 1b. Blizzard pixel wind-streak dashes
-    if (isBlizzard) {
-      const want = this._reducedMotion ? 6 : 16;
-      while (this._windStreaks.length < want && this._width > 0) {
-        this._windStreaks.push({
-          x: rand(-this._width * 0.2, this._width),
-          y: rand(0, this._height),
-          vx: rand(270, 440),
-          lenCells: randInt(4, 9),
-          alpha: rand(0.18, 0.36),
-        });
-      }
-      for (const ws of this._windStreaks) {
-        ws.x += ws.vx * (this._reducedMotion ? 0.45 : 1) * dt;
-        ws.y += 28 * dt;
-        if (ws.x > this._width + ws.lenCells * PX) {
-          ws.x = -ws.lenCells * PX;
-          ws.y = rand(0, this._height);
+    // 1. Falling crisp pixel snowflakes:
+    //    - Flat mode: bg flakes fall behind town; fg flakes physically land & accumulate on _snowDriftCols!
+    //    - 360° mode: spherical world-anchored _snowflakes360 fall in world elevation & accumulate on _snowDrift360Cols!
+    if (this._skyView.enabled) {
+      const active360 = this._reducedMotion
+        ? Math.floor(this._snowflakes360.length * 0.55)
+        : this._snowflakes360.length;
+      const windAz = isBlizzard ? 14 : 0;
+      const depositAmt360 = isBlizzard ? 0.24 : 0.12;
+      for (let i = 0; i < active360; i++) {
+        const sf = this._snowflakes360[i];
+        sf.elDeg -= sf.vElDeg * speedFactor * dt;
+        const swayAz = this._reducedMotion ? 0 : Math.sin(t * sf.swayFreq + sf.phase) * sf.swayAzAmp;
+        sf.azDeg = normalizeYaw(sf.azDeg + (windAz + swayAz) * speedFactor * dt);
+        if (sf.elDeg <= 0) {
+          this._depositSnow360(sf.azDeg, depositAmt360);
+          sf.elDeg = rand(68, 86);
+          sf.azDeg = rand(0, 360);
         }
-        if (ws.y > this._height) ws.y = rand(0, this._height * 0.5);
+      }
+
+      if (isBlizzard) {
+        const want360 = this._reducedMotion ? 10 : 28;
+        while (this._windStreaks360.length < want360) {
+          this._windStreaks360.push({
+            azDeg: rand(0, 360),
+            elDeg: rand(3, 76),
+            vAzDeg: rand(24, 42),
+            vElDeg: rand(-3.5, -1.5),
+            lenCells: randInt(4, 9),
+            alpha: rand(0.18, 0.36),
+          });
+        }
+        for (const ws of this._windStreaks360) {
+          ws.azDeg = normalizeYaw(ws.azDeg + ws.vAzDeg * speedFactor * dt);
+          ws.elDeg += ws.vElDeg * speedFactor * dt;
+          if (ws.elDeg < 2) {
+            ws.elDeg = rand(28, 76);
+            ws.azDeg = rand(0, 360);
+          }
+        }
+      }
+    } else {
+      const activeCount = this._reducedMotion ? Math.floor(this._snowflakes.length * 0.55) : this._snowflakes.length;
+      const depositAmtFlat = isBlizzard ? 0.3 : 0.14;
+      for (let i = 0; i < activeCount; i++) {
+        const sf = this._snowflakes[i];
+        sf.y += sf.vy * speedFactor * dt;
+        if (isBlizzard && sf.vx) {
+          sf.x += sf.vx * speedFactor * dt;
+          if (sf.x > this._width + PX * 3) sf.x = -PX * 3;
+        }
+        if (sf.layer !== 'bg' && this._cols > 0) {
+          const sway = this._reducedMotion ? 0 : Math.sin(t * sf.swayFreq + sf.phase) * sf.swayAmp;
+          const col = clamp(Math.floor((sf.x + sway) / PX), 0, this._cols - 1);
+          const driftH = (this._snowDriftCols[col] || 0) * PX;
+          const surfaceY = groundYFlat - driftH;
+          if (sf.y >= surfaceY) {
+            this._depositSnowFlat(col, depositAmtFlat);
+            sf.y = -PX * 2;
+            sf.x = rand(0, this._width);
+            continue;
+          }
+        }
+        if (sf.y > this._height + PX * 2) {
+          sf.y = -PX * 2;
+          sf.x = rand(0, this._width);
+        }
+      }
+
+      // 1b. Blizzard pixel wind-streak dashes (flat mode)
+      if (isBlizzard) {
+        const want = this._reducedMotion ? 6 : clamp(Math.round(this._width / 80), 14, 34);
+        while (this._windStreaks.length < want && this._width > 0) {
+          this._windStreaks.push({
+            x: rand(-this._width * 0.2, this._width),
+            y: rand(0, this._height),
+            vx: rand(270, 440),
+            lenCells: randInt(4, 9),
+            alpha: rand(0.18, 0.36),
+          });
+        }
+        for (const ws of this._windStreaks) {
+          ws.x += ws.vx * speedFactor * dt;
+          ws.y += 28 * dt;
+          if (ws.x > this._width + ws.lenCells * PX) {
+            ws.x = -ws.lenCells * PX;
+            ws.y = rand(0, this._height);
+          }
+          if (ws.y > this._height) ws.y = rand(0, this._height * 0.5);
+        }
       }
     }
 
     // 1c. Falling Santa parachute gifts (flat & 360°)
-    const groundYFlat = this._getTownGroundY();
     for (let i = this._fallingGifts.length - 1; i >= 0; i--) {
       const g = this._fallingGifts[i];
       g.age += dt;
@@ -4841,16 +5689,20 @@ export class FireworksEngine {
       this._bellRingTimer = Math.max(0, this._bellRingTimer - dt);
     }
 
-    // 3. Snowmen hop timers (flat & 360°)
+    // 3. Snowmen hop & build-pop timers (flat, 360°, & player-built snowmen)
     for (const sm of this._snowmen) {
-      if (sm.hopTimer > 0) {
-        sm.hopTimer = Math.max(0, sm.hopTimer - dt);
-      }
+      if (sm.hopTimer > 0) sm.hopTimer = Math.max(0, sm.hopTimer - dt);
+    }
+    for (const sm of this._builtSnowmen) {
+      if (sm.hopTimer > 0) sm.hopTimer = Math.max(0, sm.hopTimer - dt);
+      if (sm.buildPopTimer > 0) sm.buildPopTimer = Math.max(0, sm.buildPopTimer - dt);
     }
     for (const sm of this._snowmen360) {
-      if (sm.hopTimer > 0) {
-        sm.hopTimer = Math.max(0, sm.hopTimer - dt);
-      }
+      if (sm.hopTimer > 0) sm.hopTimer = Math.max(0, sm.hopTimer - dt);
+    }
+    for (const sm of this._builtSnowmen360) {
+      if (sm.hopTimer > 0) sm.hopTimer = Math.max(0, sm.hopTimer - dt);
+      if (sm.buildPopTimer > 0) sm.buildPopTimer = Math.max(0, sm.buildPopTimer - dt);
     }
 
     // 4. Flat-mode vs 360°-mode town life
@@ -4868,7 +5720,7 @@ export class FireworksEngine {
         }
       }
 
-      // Plaza upgrade steam puffs (Hot Cocoa Stand & Holiday Express Train)
+      // Plaza upgrade & ultrawide wing landmark steam puffs (Cocoa Stand, Winter Market Gazebo, Holiday Express Train)
       if (this._townUpgrades.cocoaStand) {
         this._cocoaSteamTimer += dt;
         if (this._cocoaSteamTimer >= (this._elapsed < this._cocoaBoostUntil ? 0.22 : 0.62)) {
@@ -4885,6 +5737,34 @@ export class FireworksEngine {
               color: '#fff8ee',
             });
           }
+        }
+      }
+      this._wingSteamTimer += dt;
+      if (this._wingSteamTimer >= (this._reducedMotion ? 1.1 : 0.58)) {
+        this._wingSteamTimer = 0;
+        const market = this._townProps.find((p) => p.type === 'market_gazebo');
+        if (market && this._plazaSteamPuffs.length < 34) {
+          this._plazaSteamPuffs.push({
+            x: market.cx + rand(-PX * 6, PX * 6),
+            y: market.groundY - PX * 8,
+            vx: rand(-6, 10),
+            vy: rand(-24, -14),
+            age: 0,
+            life: rand(1.1, 1.8),
+            color: '#fff8ee',
+          });
+        }
+        const workshop = this._townProps.find((p) => p.type === 'toy_workshop');
+        if (workshop && this._plazaSteamPuffs.length < 34) {
+          this._plazaSteamPuffs.push({
+            x: workshop.x + workshop.w - PX * 7,
+            y: workshop.y - PX * 2,
+            vx: rand(6, 16),
+            vy: rand(-26, -15),
+            age: 0,
+            life: rand(1.4, 2.2),
+            color: '#eef7ff',
+          });
         }
       }
       if (this._townUpgrades.pixelTrain) {
@@ -4924,7 +5804,7 @@ export class FireworksEngine {
       if (this._chimneyTimer >= (this._reducedMotion ? 0.95 : 0.45)) {
         this._chimneyTimer = 0;
         const chimneys = this._buildings.filter((b) => b.chimney);
-        if (chimneys.length > 0 && this._townChimneyPuffs.length < 24) {
+        if (chimneys.length > 0 && this._townChimneyPuffs.length < 30) {
           const b = pick(chimneys);
           this._townChimneyPuffs.push({
             x: (b.chimney.gx + 1) * PX,
@@ -4992,9 +5872,9 @@ export class FireworksEngine {
         }
       }
 
-      // Random white 8-bit villager speech bubbles (flat mode)
+      // Random white 8-bit villager speech bubbles (flat mode, scales cleanly on ultrawide!)
       if (t >= this._nextVillagerBubbleAt && this._villagers.length > 0) {
-        const maxBubbles = this._width < 640 ? 2 : 3;
+        const maxBubbles = this._width >= 2000 ? 5 : this._width < 640 ? 2 : 3;
         const speaking = this._villagers.filter((v) => v.bubble);
         if (speaking.length < maxBubbles) {
           const spaced = this._villagers.filter(
@@ -5010,7 +5890,7 @@ export class FireworksEngine {
             this._giveVillagerBubble(pick(candidates));
           }
         }
-        this._nextVillagerBubbleAt = t + (this._reducedMotion ? rand(3.2, 5.2) : rand(1.8, 3.6));
+        this._nextVillagerBubbleAt = t + (this._reducedMotion ? rand(3.2, 5.2) : rand(1.6, 3.2));
       }
 
       // Snowballs flying in playful parabolic arcs + target hit callbacks
@@ -5024,7 +5904,8 @@ export class FireworksEngine {
           this._snowballs.splice(i, 1);
           this._spawnTownBurst(sb.endX, sb.endY, SNOW_COLORS, 12);
           let targetType = 'snow';
-          const hitSnowman = this._snowmen.find(
+          const allSnowmen = [...this._snowmen, ...this._builtSnowmen];
+          const hitSnowman = allSnowmen.find(
             (o) => o !== sb.sourceRef && Math.abs(o.x - sb.endX) <= PX * 9
           );
           const bellProp = this._townProps.find((p) => p.type === 'bell');
@@ -5144,7 +6025,7 @@ export class FireworksEngine {
 
       // Random white 8-bit villager speech bubbles (360° mode, visible villagers)
       if (t >= this._nextVillager360BubbleAt && this._villagers360.length > 0) {
-        const maxBubbles = this._width < 640 ? 2 : 3;
+        const maxBubbles = this._width >= 2000 ? 5 : this._width < 640 ? 2 : 3;
         const visHalf = sv.fovXDeg * 0.44;
         const visible = this._villagers360.filter(
           (v) => Math.abs(shortestDelta(sv.yawDeg, v.azDeg)) <= visHalf
@@ -5181,7 +6062,8 @@ export class FireworksEngine {
           this._snowballs360.splice(i, 1);
           this._spawnTownBurst360(sb.endAz, 2.5, SNOW_COLORS, 14);
           let targetType = 'snow';
-          const hitSnowman = this._snowmen360.find(
+          const allSnowmen360 = [...this._snowmen360, ...this._builtSnowmen360];
+          const hitSnowman = allSnowmen360.find(
             (o) => o !== sb.sourceRef && Math.abs(shortestDelta(o.azDeg, sb.endAz)) <= 8
           );
           const hitVillager = !hitSnowman
@@ -5339,7 +6221,8 @@ export class FireworksEngine {
     const { minY, maxY } = this._getSantaBand(this._width, this._height, height, cellPx);
     const baseY = clamp(rand(minY, maxY), 56, Math.max(56, this._height - height - cellPx * 8));
 
-    const speed = this._reducedMotion ? rand(82, 102) : rand(92, 124);
+    // Constant real-world horizontal speed in CSS px/sec (never scales with viewport width!)
+    const speed = this._reducedMotion ? rand(85, 105) : rand(110, 145);
     const x = immediate
       ? direction === 'ltr'
         ? Math.min(cellPx * 4, Math.max(0, this._width - width))
@@ -5361,7 +6244,7 @@ export class FireworksEngine {
       hopTimer: 0,
       dustTimer: 0,
       bellsRung: 0,
-      maxAutoBells: randInt(2, 3),
+      maxAutoBells: clamp(Math.round(this._width / 480), 2, 5),
       nextBellAt: rand(1.4, 2.5),
       midGiftDropped: false,
     };
@@ -5681,12 +6564,17 @@ export class FireworksEngine {
     this._renderRockets(ctx);
     this._renderParticles(ctx);
 
-    // 5. Pixel-art festive town skyline + decorations + plaza + upgrade props + villagers + popups
+    // 4b. Background falling 8-bit snowflakes drifting *behind* foreground town buildings & landmarks
+    if (this._snowflakes.length > 0) {
+      this._renderSnowflakes(ctx, 'bg');
+    }
+
+    // 5. Pixel-art festive town skyline + decorations + plaza + snowdrifts + upgrade props + villagers + popups
     this._renderSkyline(ctx);
 
-    // 5b. Falling 8-bit pixel snowflakes & blizzard wind dashes
+    // 5b. Foreground falling 8-bit pixel snowflakes (collide with snowdrifts!) & blizzard wind dashes
     if (this._snowflakes.length > 0) {
-      this._renderSnowflakes(ctx);
+      this._renderSnowflakes(ctx, 'fg');
     }
     if (this._weather === 'blizzard' && this._windStreaks.length > 0) {
       this._renderWindStreaks(ctx);
@@ -5723,7 +6611,7 @@ export class FireworksEngine {
     // 1b. Shimmering 8-bit Aurora Borealis (Northern Lights) ribbons across the sky dome
     this._renderSky360Aurora(ctx);
 
-    // 2. Milky Way pixel dust + 180 spherical stars + constellations (Big Dipper, "6", "7") + Shooting Star / Meteors + Moon
+    // 2. Milky Way pixel dust + 260 spherical stars + constellations (Big Dipper, "6", "7") + Shooting Star / Meteors + Moon
     this._renderSky360StarsAndConstellations(ctx);
     if (this._weather === 'meteor') {
       for (const m of this._meteors360) {
@@ -5748,18 +6636,23 @@ export class FireworksEngine {
     this._renderRockets(ctx, true);
     this._renderParticles(ctx, true);
 
-    // 5. Seamless 360° wraparound festive town + promenade + 8 interactive compass landmarks + villagers & bubbles
+    // 4b. Far-depth world-anchored spherical snowflakes drifting *behind* 360° town buildings
+    if (this._snowflakes360.length > 0) {
+      this._renderSnowflakes360(ctx, 'far');
+    }
+
+    // 5. Seamless 360° wraparound festive town + flush snowy promenade + snowdrifts + 8 landmarks + villagers & bubbles
     const horizon = this._projectSky(this._skyView.yawDeg, 0);
     if (horizon.sy < this._height + 340) {
       this._renderSky360HorizonAndLandmarks(ctx, horizon.sy);
     }
 
-    // 5b. Falling 8-bit pixel snow & blizzard wind dashes across 360° sky dome
-    if (this._snowflakes.length > 0) {
-      this._renderSnowflakes(ctx);
+    // 5b. Mid & near world-anchored spherical 360° snowflakes + world-space blizzard wind dashes
+    if (this._snowflakes360.length > 0) {
+      this._renderSnowflakes360(ctx, 'near');
     }
-    if (this._weather === 'blizzard' && this._windStreaks.length > 0) {
-      this._renderWindStreaks(ctx);
+    if (this._weather === 'blizzard' && this._windStreaks360.length > 0) {
+      this._renderWindStreaks360(ctx);
     }
 
     // 6. Globe-orbiting 8-bit Santa & reindeer sleigh + stardust + notes + "HO HO HO!" + parachute gifts
@@ -5865,6 +6758,43 @@ export class FireworksEngine {
     for (const ws of this._windStreaks) {
       ctx.globalAlpha = ws.alpha;
       ctx.fillRect(snap(ws.x), snap(ws.y), ws.lenCells * PX, Math.max(2, Math.floor(PX * 0.5)));
+    }
+    ctx.restore();
+  }
+
+  _renderWindStreaks360(ctx) {
+    const sv = this._skyView;
+    const cullX = sv.fovXDeg * 0.6;
+    const cullY = sv.fovYDeg * 0.6;
+    ctx.save();
+    ctx.fillStyle = '#dcf4ff';
+    for (const ws of this._windStreaks360) {
+      const p = this._projectSky(ws.azDeg, ws.elDeg);
+      if (Math.abs(p.dAz) > cullX || Math.abs(p.relEl) > cullY) continue;
+      ctx.globalAlpha = ws.alpha;
+      ctx.fillRect(snap(p.sx), snap(p.sy), ws.lenCells * PX, Math.max(2, Math.floor(PX * 0.5)));
+    }
+    ctx.restore();
+  }
+
+  _renderSnowflakes360(ctx, pass = 'all') {
+    const sv = this._skyView;
+    const cullX = sv.fovXDeg * 0.58;
+    const cullY = sv.fovYDeg * 0.58;
+    const count = this._reducedMotion
+      ? Math.floor(this._snowflakes360.length * 0.55)
+      : this._snowflakes360.length;
+    ctx.save();
+    for (let i = 0; i < count; i++) {
+      const sf = this._snowflakes360[i];
+      if (pass === 'far' && sf.depth >= 0.9) continue;
+      if (pass === 'near' && sf.depth < 0.9) continue;
+      const p = this._projectSky(sf.azDeg, sf.elDeg);
+      if (Math.abs(p.dAz) > cullX || Math.abs(p.relEl) > cullY) continue;
+      if (p.sx < -PX * 2 || p.sx > this._width + PX * 2 || p.sy < -PX * 2 || p.sy > this._height + PX * 2) continue;
+      ctx.globalAlpha = sf.alpha ?? 1;
+      ctx.fillStyle = sf.color;
+      ctx.fillRect(snap(p.sx), snap(p.sy), sf.size * PX, sf.size * PX);
     }
     ctx.restore();
   }
@@ -6240,71 +7170,117 @@ export class FireworksEngine {
     }
   }
 
+  _renderSnowDrifts360(ctx, hy) {
+    if (!this._snowDrift360Cols || this._snowDrift360Cols.length !== 72) return;
+    const sv = this._skyView;
+    const isGolden = this._weather === 'golden';
+    const lightShift = this._reducedMotion ? 0 : Math.floor(this._elapsed * 1.6);
+    const maxAz = sv.fovXDeg * 0.62;
+
+    for (let b = 0; b < 72; b++) {
+      const val = this._snowDrift360Cols[b] || 0;
+      if (val < 0.45) continue;
+      const az0 = b * 5;
+      if (az0 >= 160 && az0 < 200) continue;
+      const azMid = az0 + 2.5;
+      const pMid = this._projectSky(azMid, 0);
+      if (Math.abs(pMid.dAz) > maxAz) continue;
+
+      const p0 = this._projectSky(az0, 0);
+      const p1 = this._projectSky(az0 + 5, 0);
+      if (Math.abs(p1.sx - p0.sx) > this._width * 0.6) continue;
+
+      const sx0 = snap(Math.min(p0.sx, p1.sx));
+      const sx1 = snap(Math.max(p0.sx, p1.sx)) + PX;
+      const w = Math.max(PX * 2, sx1 - sx0);
+      if (sx1 < 0 || sx0 > this._width) continue;
+
+      const hCells = Math.max(1, Math.min(6, Math.round(val)));
+      const topY = hy - hCells * PX;
+
+      // Base icy shadow layer
+      if (hCells >= 3) {
+        ctx.fillStyle = isGolden ? '#d9a938' : '#8db4e8';
+        ctx.fillRect(sx0, hy - (hCells - 2) * PX, w, (hCells - 2) * PX);
+      }
+      // Midtone snow layer
+      if (hCells >= 2) {
+        ctx.fillStyle = isGolden ? '#ffe66d' : '#cde9ff';
+        ctx.fillRect(sx0, topY + PX, w, Math.min(2, hCells - 1) * PX);
+      }
+      // Bright crisp snow cap
+      ctx.fillStyle = isGolden && (b + lightShift) % 3 === 0 ? '#fff7d4' : '#ffffff';
+      ctx.fillRect(sx0, topY, w, PX);
+    }
+  }
+
   _renderSky360HorizonAndLandmarks(ctx, horizonY) {
     const sv = this._skyView;
     const hy = snap(horizonY);
     const isCompact = this._height <= 500;
     const lightShift = this._reducedMotion ? 0 : Math.floor(this._elapsed * 1.6);
+    const goldenPlaza = this._weather === 'golden';
+    const bayVisible = Math.abs(shortestDelta(sv.yawDeg, 180)) < sv.fovXDeg * 0.72;
+    const bayL = this._projectSky(161, 0);
+    const bayR = this._projectSky(199, 0);
 
-    // 1. Far horizon indigo silhouette band & dark ground/water base
+    // 1. Flush bottom ground base (snowy plaza everywhere, shimmering South Bay water ONLY under [161°..199°])
     if (hy < this._height) {
-      ctx.fillStyle = '#07061a';
-      ctx.fillRect(0, Math.max(0, hy), this._width, Math.max(0, this._height - Math.max(0, hy)));
+      const groundTop = Math.max(0, hy);
+      const groundH = Math.max(0, this._height - groundTop);
+      // Solid icy plaza shadow fill eliminates any dark underground void below the street
+      ctx.fillStyle = goldenPlaza ? '#b88c28' : '#6a96c9';
+      ctx.fillRect(0, groundTop, this._width, groundH);
 
-      // Shimmering waterfront bay reflections below horizon
-      const waterStart = Math.max(hy + PX * 2, 0);
-      if (waterStart < this._height) {
-        const shimmerTick = Math.floor(this._elapsed * (this._reducedMotion ? 1.2 : 2.6));
-        const bayColors = ['#00f5ff', '#ffe600', '#ff3b7f', '#39ff14', '#c85cff'];
-        for (let row = 0; row < 14; row++) {
-          const wy = hy + (2 + row * 2) * PX;
-          if (wy >= this._height) break;
-          ctx.fillStyle = row % 2 === 0 ? '#111036' : '#0b0a26';
-          ctx.fillRect(0, wy, this._width, PX);
+      // Shimmering waterfront bay water ONLY within South Bay cutout [161°..199°]
+      if (bayVisible && bayR.sx > 0 && bayL.sx < this._width) {
+        const bx0 = snap(Math.max(0, bayL.sx));
+        const bx1 = snap(Math.min(this._width, bayR.sx));
+        const bw = Math.max(0, bx1 - bx0);
+        if (bw > 0) {
+          ctx.fillStyle = '#090928';
+          ctx.fillRect(bx0, groundTop, bw, groundH);
 
-          // Sparkle dashes anchored to azimuth so reflections pan with the world!
-          const stepDeg = 8;
-          const startBucket = Math.floor((sv.yawDeg - sv.fovXDeg * 0.6) / stepDeg);
-          const endBucket = Math.ceil((sv.yawDeg + sv.fovXDeg * 0.6) / stepDeg);
-          for (let b = startBucket; b <= endBucket; b++) {
-            const az = normalizeYaw(b * stepDeg + ((row * 3) % 7));
-            const hash = Math.abs(Math.sin(b * 12.9898 + row * 78.233 + shimmerTick * 0.35));
-            if (hash < 0.68) continue;
-            const proj = this._projectSky(az, 0);
-            ctx.fillStyle = bayColors[Math.floor((hash * 10 + b + row) % bayColors.length)];
+          const shimmerTick = Math.floor(this._elapsed * (this._reducedMotion ? 1.2 : 2.6));
+          const bayColors = ['#00f5ff', '#ffe600', '#ff3b7f', '#39ff14', '#c85cff'];
+          for (let row = 0; row < 12; row++) {
+            const wy = hy + (1 + row * 2) * PX;
+            if (wy >= this._height) break;
+            ctx.fillStyle = row % 2 === 0 ? '#111036' : '#0b0a26';
+            ctx.fillRect(bx0, wy, bw, PX);
+
+            for (let az = 162; az <= 198; az += 4) {
+              const hash = Math.abs(Math.sin(az * 12.9898 + row * 78.233 + shimmerTick * 0.35));
+              if (hash < 0.64) continue;
+              const proj = this._projectSky(az, 0);
+              const px = snap(proj.sx);
+              if (px < bx0 || px >= bx1) continue;
+              ctx.fillStyle = bayColors[Math.floor((hash * 10 + az + row) % bayColors.length)];
+              ctx.save();
+              ctx.globalAlpha = 0.28;
+              ctx.fillRect(px, wy, PX * (hash > 0.88 ? 3 : 2), PX);
+              ctx.restore();
+            }
+          }
+
+          // Subtle shimmering bridge reflection column in South Bay water
+          const bp = this._projectSky(180, 0);
+          if (Math.abs(bp.dAz) <= sv.fovXDeg * 0.6) {
+            const rx = snap(bp.sx);
             ctx.save();
-            ctx.globalAlpha = 0.26;
-            ctx.fillRect(snap(proj.sx), wy, PX * (hash > 0.88 ? 3 : 2), PX);
+            ctx.globalAlpha = 0.2;
+            ctx.fillStyle = '#ff3b7f';
+            for (let row = 0; row < 6; row++) {
+              const ry = hy + (2 + row * 2) * PX;
+              if (ry >= this._height) break;
+              const jitter = ((shimmerTick + row) % 3 - 1) * PX;
+              const rw = Math.max(PX * 2, (8 - row) * PX);
+              const drawX = clamp(rx - Math.floor(rw / 2) + jitter, bx0, Math.max(bx0, bx1 - PX));
+              const drawW = Math.max(0, Math.min(rw, bx1 - drawX));
+              if (drawW > 0) ctx.fillRect(drawX, ry, drawW, PX);
+            }
             ctx.restore();
           }
-        }
-
-        // Subtle landmark reflection columns shimmering in the bay below all 8 landmarks
-        const lmReflect = [
-          { az: 0, color: '#00f5ff' },
-          { az: 42, color: '#39ff14' },
-          { az: 90, color: '#ff3b7f' },
-          { az: 135, color: '#ffe600' },
-          { az: 180, color: '#ff3b7f' },
-          { az: 225, color: '#ffe66d' },
-          { az: 270, color: '#c85cff' },
-          { az: 315, color: '#ff2e55' },
-        ];
-        for (const lr of lmReflect) {
-          const lp = this._projectSky(lr.az, 0);
-          if (Math.abs(lp.dAz) > sv.fovXDeg * 0.6) continue;
-          const rx = snap(lp.sx);
-          ctx.save();
-          ctx.globalAlpha = 0.18;
-          ctx.fillStyle = lr.color;
-          for (let row = 0; row < 6; row++) {
-            const ry = hy + (3 + row * 2) * PX;
-            if (ry >= this._height) break;
-            const jitter = ((shimmerTick + row) % 3 - 1) * PX;
-            const rw = Math.max(PX * 2, (8 - row) * PX);
-            ctx.fillRect(rx - Math.floor(rw / 2) + jitter, ry, rw, PX);
-          }
-          ctx.restore();
         }
       }
     }
@@ -6394,17 +7370,10 @@ export class FireworksEngine {
         }
       }
 
-      // Thick 2-row snowdrift + rim + hanging icicles + full-width string lights on foreground buildings
-      const beatActive = this._musicPlaying || this._rhythmCombo > 0;
-      const beatPulse = beatActive && this._beatPhase < 0.3 ? 1 - this._beatPhase / 0.3 : 0;
-      const feverRainbow = this._rhythmCombo >= 6;
+      // Thick 2-row snowdrift + rim + hanging icicles + gentle twinkling holiday string lights
       const goldenSheen = this._weather === 'golden';
       if (!col.isFar) {
-        ctx.fillStyle = feverRainbow
-          ? RAINBOW_HEX[(i + Math.floor(this._elapsed * 10)) % RAINBOW_HEX.length]
-          : goldenSheen && (i + lightShift) % 3 === 0
-            ? '#fff7a8'
-            : '#ffffff';
+        ctx.fillStyle = goldenSheen && (i + lightShift) % 3 === 0 ? '#fff7a8' : '#ffffff';
         ctx.fillRect(sx, by - PX, colW, PX);
         ctx.fillStyle = goldenSheen ? '#ffe66d' : '#b9dcff';
         ctx.fillRect(sx, by, colW, PX);
@@ -6420,12 +7389,8 @@ export class FireworksEngine {
         }
 
         for (let lx = 0; lx < colW; lx += PX * 2) {
-          const isHot = beatPulse > 0.35 && ((i + Math.floor(lx / PX)) % 2 === 0);
-          ctx.fillStyle = feverRainbow
-            ? RAINBOW_HEX[(i + Math.floor(lx / PX) + Math.floor(this._elapsed * 12)) % RAINBOW_HEX.length]
-            : isHot
-              ? '#ffffff'
-              : HOLIDAY_LIGHT_COLORS[(i + Math.floor(lx / PX) + col.lightsOffset + lightShift) % HOLIDAY_LIGHT_COLORS.length];
+          ctx.fillStyle =
+            HOLIDAY_LIGHT_COLORS[(i + Math.floor(lx / PX) + col.lightsOffset + lightShift) % HOLIDAY_LIGHT_COLORS.length];
           ctx.fillRect(sx + lx, by + PX, PX, PX);
         }
       } else {
@@ -6452,13 +7417,6 @@ export class FireworksEngine {
           }
           ctx.fillStyle = win.color;
           ctx.fillRect(wx, wy, winSize, winSize);
-          if (beatPulse > 0.15) {
-            ctx.save();
-            ctx.globalAlpha = beatPulse * (feverRainbow ? 0.55 : 0.35);
-            ctx.fillStyle = '#ffffff';
-            ctx.fillRect(wx, wy, winSize, winSize);
-            ctx.restore();
-          }
           if (winSize >= PX * 2 && win.mullion) {
             ctx.fillStyle = '#151038';
             ctx.fillRect(wx + PX - 1, wy, 2, winSize);
@@ -6575,29 +7533,45 @@ export class FireworksEngine {
       }
     }
 
-    // 2c. 360° Snowy Town Promenade Strip (4*PX curb depth, open South Bay water cutout under [161°..199°])
+    // 2c. 360° Flush Snowy Town Promenade (fills cleanly all the way to bottom edge; open South Bay cutout [161°..199°])
     if (hy > -PX * 4 && hy < this._height + PX * 4) {
-      const bayL = this._projectSky(161, 0);
-      const bayR = this._projectSky(199, 0);
-      const drawsSnowSegment = (x0, x1) => {
+      const plazaBottomH = Math.max(PX * 4, this._height - (hy - PX));
+      const drawSnowSegment = (x0, x1) => {
         const sx0 = snap(Math.max(0, x0));
         const sx1 = snap(Math.min(this._width, x1));
         if (sx1 <= sx0) return;
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(sx0, hy - PX, sx1 - sx0, PX);
-        ctx.fillStyle = '#dceeff';
-        ctx.fillRect(sx0, hy, sx1 - sx0, PX);
-        ctx.fillStyle = '#a9d0f5';
-        ctx.fillRect(sx0, hy + PX, sx1 - sx0, PX);
-        ctx.fillStyle = '#7ea8d8';
-        ctx.fillRect(sx0, hy + PX * 2, sx1 - sx0, PX);
+        const sw = sx1 - sx0;
+        ctx.fillStyle = goldenPlaza ? '#fff7d4' : '#ffffff';
+        ctx.fillRect(sx0, hy - PX, sw, PX);
+        ctx.fillStyle = goldenPlaza ? '#ffe66d' : '#dceeff';
+        ctx.fillRect(sx0, hy, sw, PX);
+        ctx.fillStyle = goldenPlaza ? '#e8c456' : '#a9d0f5';
+        ctx.fillRect(sx0, hy + PX, sw, PX * 2);
+        const remTop = hy + PX * 3;
+        if (remTop < this._height) {
+          ctx.fillStyle = goldenPlaza ? '#c9a13a' : '#8fbce8';
+          ctx.fillRect(sx0, remTop, sw, Math.min(PX * 4, this._height - remTop));
+          if (remTop + PX * 4 < this._height) {
+            ctx.fillStyle = goldenPlaza ? '#ad8528' : '#7ea8d8';
+            ctx.fillRect(sx0, remTop + PX * 4, sw, this._height - (remTop + PX * 4));
+          }
+        }
+        // Subtle cobblestone brick joints across lower plaza band
+        ctx.fillStyle = goldenPlaza ? '#ad8528' : '#6a96c9';
+        for (let row = 0; row < 5; row++) {
+          const cy = hy + (3 + row * 3) * PX;
+          if (cy >= this._height) break;
+          const offset = (row % 2) * PX * 3;
+          for (let cx = sx0 + offset; cx < sx1; cx += PX * 6) {
+            ctx.fillRect(cx, cy, Math.min(PX * 2, sx1 - cx), PX);
+          }
+        }
       };
-      const bayVisible = Math.abs(shortestDelta(sv.yawDeg, 180)) < sv.fovXDeg * 0.72;
       if (!bayVisible || bayR.sx < 0 || bayL.sx > this._width) {
-        drawsSnowSegment(0, this._width);
+        drawSnowSegment(0, this._width);
       } else {
-        drawsSnowSegment(0, bayL.sx);
-        drawsSnowSegment(bayR.sx, this._width);
+        drawSnowSegment(0, bayL.sx);
+        drawSnowSegment(bayR.sx, this._width);
       }
 
       // Azimuth-anchored sparkling snow glints along the promenade
@@ -6609,9 +7583,10 @@ export class FireworksEngine {
         if (az > 160 && az < 200) continue;
         const gp = this._projectSky(az, 0);
         const lit = (Math.abs(g) + lightShift) % 3 === 0;
-        ctx.fillStyle = lit ? '#ffffff' : '#8fbce8';
+        ctx.fillStyle = goldenPlaza ? (lit ? '#ffffff' : '#ffe600') : lit ? '#ffffff' : '#8fbce8';
         ctx.fillRect(snap(gp.sx), hy, PX * 2, Math.max(2, Math.floor(PX * 0.6)));
       }
+      void plazaBottomH;
     }
 
     // 2d. 360° Cozy ornate glowing streetlamps along the promenade
@@ -6631,8 +7606,16 @@ export class FireworksEngine {
     this._renderPagodaLandmark(ctx, hy);
     this._renderNorthPole360Landmark(ctx, hy);
 
-    // 3b. 360° Snowmen around the promenade (reusing upgraded flat-mode _renderSnowman)
+    // 3a. Interactive 8-bit 360° snowdrifts piled along the snowy promenade
+    this._renderSnowDrifts360(ctx, hy);
+
+    // 3b. 360° Town Snowmen & Player-Built Snowmen around the promenade
     for (const sm of this._snowmen360) {
+      const sp = this._projectSky(sm.azDeg, 0);
+      if (Math.abs(sp.dAz) > sv.fovXDeg * 0.62) continue;
+      this._renderSnowman(ctx, { ...sm, x: sp.sx }, hy);
+    }
+    for (const sm of this._builtSnowmen360) {
       const sp = this._projectSky(sm.azDeg, 0);
       if (Math.abs(sp.dAz) > sv.fovXDeg * 0.62) continue;
       this._renderSnowman(ctx, { ...sm, x: sp.sx }, hy);
@@ -6719,8 +7702,10 @@ export class FireworksEngine {
       const cx = snap(p.sx);
       ctx.fillStyle = c.color;
       ctx.fillRect(cx, hy, PX, c.major ? PX * 2 : PX);
-      if (hy + PX * 9 < this._height) {
-        this._drawMicroText(ctx, c.label, p.sx, hy + PX * 3, c.major ? PX : 2, c.color, false);
+      const cell = c.major ? (this._width < 480 ? 3 : PX) : 2;
+      const labelY = Math.min(hy + PX * 3, this._height - cell * 6 - 2);
+      if (labelY >= hy) {
+        this._drawMicroText(ctx, c.label, p.sx, labelY, cell, c.color, false);
       }
     }
   }
@@ -6735,7 +7720,7 @@ export class FireworksEngine {
 
     // Base & main tower shaft with masonry corner quoins
     ctx.fillStyle = '#0c0926';
-    ctx.fillRect(cx - U * 5, hy - U * 10, U * 10, U * 12);
+    ctx.fillRect(cx - U * 5, hy - U * 10, U * 10, U * 10);
     ctx.fillRect(cx - U * 4, hy - U * 24, U * 8, U * 14);
     ctx.fillStyle = '#2c256e';
     ctx.fillRect(cx - U * 4, hy - U * 24, U, U * 14);
@@ -6880,9 +7865,9 @@ export class FireworksEngine {
 
     // Sturdy shaded trunk
     ctx.fillStyle = '#592e12';
-    ctx.fillRect(cx - U, hy - U * 3, U * 2, U * 4);
+    ctx.fillRect(cx - U, hy - U * 3, U * 2, U * 3);
     ctx.fillStyle = '#7d4620';
-    ctx.fillRect(cx - Math.floor(U * 0.5), hy - U * 3, U, U * 4);
+    ctx.fillRect(cx - Math.floor(U * 0.5), hy - U * 3, U, U * 3);
     // 7 layered pine tiers
     const tiers = [
       { y: 3, w: 14, h: 3 },
@@ -6970,7 +7955,7 @@ export class FireworksEngine {
     const bulbShift = this._reducedMotion ? 0 : Math.floor(this._elapsed * (boosted ? 2.0 : 1.5));
 
     // Candy-cane accented A-frame support legs
-    for (let s = 0; s <= 13; s++) {
+    for (let s = 0; s < 13; s++) {
       const off = Math.round((s / 13) * 7) * U;
       ctx.fillStyle = s % 2 === 0 ? '#ff2e55' : '#ffffff';
       ctx.fillRect(cx - off, wheelCy + s * U, U, U);
@@ -7321,7 +8306,7 @@ export class FireworksEngine {
       const tw = U * 6;
       const th = U * 20;
       ctx.fillStyle = '#0d0a29';
-      ctx.fillRect(tx - tw * 0.5, hy - th, tw, th + U * 2);
+      ctx.fillRect(tx - tw * 0.5, hy - th, tw, th);
       ctx.fillStyle = glowing ? '#ffe600' : '#c85cff';
       ctx.fillRect(tx - tw * 0.5, hy - th, tw, U);
       ctx.fillRect(tx - tw * 0.5, hy - th, U, th);
@@ -7900,16 +8885,9 @@ export class FireworksEngine {
         }
       }
 
-      // Snow-covered roof drift + shadow lip + icicles (with beat pulse, fever rainbow & golden sheen!)
-      const beatActive = this._musicPlaying || this._rhythmCombo > 0;
-      const beatPulse = beatActive && this._beatPhase < 0.3 ? 1 - this._beatPhase / 0.3 : 0;
-      const feverRainbow = this._rhythmCombo >= 6;
+      // Snow-covered roof drift + shadow lip + icicles (with golden weather sheen)
       const goldenSheen = this._weather === 'golden';
-      ctx.fillStyle = feverRainbow
-        ? RAINBOW_HEX[(b.gx + Math.floor(this._elapsed * 10)) % RAINBOW_HEX.length]
-        : goldenSheen && (b.gx + lightShift) % 3 === 0
-          ? '#fff7a8'
-          : '#ffffff';
+      ctx.fillStyle = goldenSheen && (b.gx + lightShift) % 3 === 0 ? '#fff7a8' : '#ffffff';
       ctx.fillRect(bx, by - PX, bw, PX);
       ctx.fillStyle = goldenSheen ? '#ffe66d' : '#b9dcff';
       ctx.fillRect(bx, by, bw, PX);
@@ -7922,15 +8900,10 @@ export class FireworksEngine {
         ctx.fillRect(ic.gx * PX, by + PX, PX, ic.len * PX);
       }
 
-      // Twinkling holiday string lights along roofline
+      // Gentle twinkling holiday string lights along roofline
       for (let lx = b.gx; lx < b.gx + b.gw; lx += 2) {
         const cIdx = (lx + b.lightsOffset + lightShift) % HOLIDAY_LIGHT_COLORS.length;
-        const isHot = beatPulse > 0.35 && ((lx + b.lightsOffset) % 4 === 0);
-        ctx.fillStyle = feverRainbow
-          ? RAINBOW_HEX[(lx + Math.floor(this._elapsed * 12)) % RAINBOW_HEX.length]
-          : isHot
-            ? '#ffffff'
-            : HOLIDAY_LIGHT_COLORS[cIdx];
+        ctx.fillStyle = HOLIDAY_LIGHT_COLORS[cIdx];
         ctx.fillRect(lx * PX, by + PX, PX, PX);
       }
 
@@ -7950,10 +8923,10 @@ export class FireworksEngine {
         }
         ctx.fillStyle = win.color;
         ctx.fillRect(wx, wy, PX * 2, PX * 2);
-        // Subtle warm pane highlight along top edge + beat pulse glow
+        // Subtle warm pane highlight along top edge
         ctx.fillStyle = '#ffffff';
-        ctx.globalAlpha = Math.min(0.85, 0.4 + beatPulse * (feverRainbow ? 0.45 : 0.28));
-        ctx.fillRect(wx, wy, PX * 2, beatPulse > 0.25 ? PX * 2 : 2);
+        ctx.globalAlpha = 0.4;
+        ctx.fillRect(wx, wy, PX * 2, 2);
         ctx.globalAlpha = 1;
         // Optional crisp cross mullion divider
         if (win.mullion) {
@@ -8084,8 +9057,7 @@ export class FireworksEngine {
       }
     }
 
-    // 4. Layered Snowy Town Plaza cobblestone ground strip (with fever rainbow / golden sheen!)
-    const feverRainbowPlaza = this._rhythmCombo >= 6;
+    // 4. Layered Snowy Town Plaza cobblestone ground strip flush to bottom edge
     const goldenPlaza = this._weather === 'golden';
     const plazaH = Math.max(PX * 3, this._height - groundY);
     ctx.fillStyle = goldenPlaza ? '#fff7d4' : '#ffffff';
@@ -8111,16 +9083,11 @@ export class FireworksEngine {
         ctx.fillStyle = '#8fbce8';
       }
     }
-    // Subtle festive snow sparkle dots (escalates to vibrant rainbow sweep when combo >= 6!)
+    // Subtle festive snow sparkle dots
     for (let sx = 0; sx < this._width; sx += PX * 7) {
-      if (feverRainbowPlaza) {
-        ctx.fillStyle = RAINBOW_HEX[(Math.floor(sx / (PX * 7)) + Math.floor(this._elapsed * 12)) % RAINBOW_HEX.length];
-        ctx.fillRect(sx, groundY, PX * 3, PX);
-      } else {
-        const lit = (sx / PX + lightShift) % 3 === 0;
-        ctx.fillStyle = goldenPlaza ? (lit ? '#ffffff' : '#ffe600') : lit ? '#ffffff' : '#b5feff';
-        ctx.fillRect(sx, groundY + PX, PX * 2, Math.max(2, Math.floor(PX * 0.5)));
-      }
+      const lit = (sx / PX + lightShift) % 3 === 0;
+      ctx.fillStyle = goldenPlaza ? (lit ? '#ffffff' : '#ffe600') : lit ? '#ffffff' : '#b5feff';
+      ctx.fillRect(sx, groundY + PX, PX * 2, Math.max(2, Math.floor(PX * 0.5)));
     }
 
     // 4b. Holiday Express Steam Train chugging across the town behind the front plaza landmarks!
@@ -8128,7 +9095,7 @@ export class FireworksEngine {
       this._renderPixelTrain(ctx, groundY);
     }
 
-    // 4c. Steam puffs for Cocoa Stand & Holiday Express Train
+    // 4c. Steam puffs for Cocoa Stand, Winter Market Gazebo, Toy Workshop & Holiday Express Train
     for (const sp of this._plazaSteamPuffs) {
       const u = sp.age / sp.life;
       if (u > 0.72 && Math.floor(sp.age * 10) % 2 === 0) continue;
@@ -8139,12 +9106,17 @@ export class FireworksEngine {
       ctx.restore();
     }
 
+    // 4d. Decorated Plaza Evergreen Pines on wide/ultrawide wings
+    for (const pine of this._plazaPines) {
+      this._renderPlazaPine(ctx, pine, groundY);
+    }
+
     // 5. Cozy ornate glowing pixel streetlamps
     for (const lx of this._streetlamps) {
       this._drawStreetlamp(ctx, lx, groundY, isCompact);
     }
 
-    // 6. Major Town Landmarks & Unlocked Plaza Upgrades (Tree, Clock Tower w/ Bell, 2027 Arch, Cocoa Stand, Ice Rink)
+    // 6. Major Town Landmarks, Ultrawide Wing Districts & Unlocked Plaza Upgrades
     for (const p of this._townProps) {
       if (p.type === 'banner') {
         this._renderBannerArch(ctx, p, groundY);
@@ -8152,6 +9124,10 @@ export class FireworksEngine {
         this._renderChristmasTreeLandmark(ctx, p, groundY);
       } else if (p.type === 'bell') {
         this._renderTownClockTower(ctx, p, groundY);
+      } else if (p.type === 'market_gazebo') {
+        this._renderMarketGazebo(ctx, p, groundY);
+      } else if (p.type === 'toy_workshop') {
+        this._renderToyWorkshop(ctx, p, groundY);
       } else if (p.type === 'cocoa_stand') {
         this._renderCocoaStand(ctx, p, groundY);
       } else if (p.type === 'ice_rink') {
@@ -8159,8 +9135,14 @@ export class FireworksEngine {
       }
     }
 
-    // 7. Cute 8-bit Snowmen
+    // 6b. Interactive stepped 8-bit Snowbanks along the snowy plaza
+    this._renderSnowDriftsFlat(ctx, groundY);
+
+    // 7. Cute 8-bit Town Snowmen & Player-Built Snowmen
     for (const sm of this._snowmen) {
+      this._renderSnowman(ctx, sm, groundY);
+    }
+    for (const sm of this._builtSnowmen) {
       this._renderSnowman(ctx, sm, groundY);
     }
 
@@ -8183,6 +9165,266 @@ export class FireworksEngine {
         snap(groundY - (v.jumpY || 0)) - bubbleOffset,
         v.bubble
       );
+    }
+  }
+
+  _renderSnowDriftsFlat(ctx, groundY) {
+    if (!this._snowDriftCols || this._snowDriftCols.length === 0) return;
+    const len = this._snowDriftCols.length;
+    const isGolden = this._weather === 'golden';
+    const lightShift = this._reducedMotion ? 0 : Math.floor(this._elapsed * 1.6);
+
+    for (let c = 0; c < len; c++) {
+      const val = this._snowDriftCols[c] || 0;
+      if (val < 0.45) continue;
+      const hCells = Math.max(1, Math.min(7, Math.round(val)));
+      const x = c * PX;
+      const topY = groundY - hCells * PX;
+
+      // Base icy shadow layer
+      if (hCells >= 3) {
+        ctx.fillStyle = isGolden ? '#d9a938' : '#8db4e8';
+        ctx.fillRect(x, groundY - (hCells - 2) * PX, PX, (hCells - 2) * PX);
+      }
+      // Midtone snow layer
+      if (hCells >= 2) {
+        ctx.fillStyle = isGolden ? '#ffe66d' : '#cde9ff';
+        ctx.fillRect(x, topY + PX, PX, Math.min(2, hCells - 1) * PX);
+      }
+      // Bright crisp top snow cap (with golden sparkle shimmer in golden weather)
+      ctx.fillStyle = isGolden && (c + lightShift) % 4 === 0 ? '#fff7d4' : '#ffffff';
+      ctx.fillRect(x, topY, PX, PX);
+    }
+  }
+
+  _renderPlazaPine(ctx, pine, groundY) {
+    const cx = snap(pine.x);
+    const hCells = pine.hCells || 16;
+    const shift = this._reducedMotion ? 0 : Math.floor(this._elapsed * 1.8 + pine.phase);
+
+    // Shadow & sturdy trunk
+    ctx.fillStyle = 'rgba(16, 22, 62, 0.34)';
+    ctx.fillRect(cx - PX * 4, groundY, PX * 8, PX);
+    ctx.fillStyle = '#592e12';
+    ctx.fillRect(cx - PX, groundY - PX * 3, PX * 2, PX * 3);
+
+    // 4 layered snow-tipped pine tiers
+    const tiers = 4;
+    const usableH = Math.max(8, hCells - 3);
+    for (let i = 0; i < tiers; i++) {
+      const y0 = 3 + Math.floor((i * usableH) / tiers);
+      const y1 = 3 + Math.floor(((i + 1) * usableH) / tiers);
+      const tierH = Math.max(2, y1 - y0 + (i < tiers - 1 ? 1 : 0));
+      const halfCols = Math.max(1, 5 - i);
+      const tx = cx - halfCols * PX;
+      const ty = groundY - (y0 + tierH) * PX;
+      const wPx = halfCols * 2 * PX;
+
+      ctx.fillStyle = '#083b1b';
+      ctx.fillRect(tx, ty, wPx, tierH * PX);
+      ctx.fillStyle = '#0f6e33';
+      ctx.fillRect(tx + PX, ty, Math.max(PX, wPx - PX * 2), Math.max(PX, (tierH - 1) * PX));
+      ctx.fillStyle = '#24b856';
+      ctx.fillRect(tx + PX, ty, Math.max(PX, wPx - PX * 2), PX);
+      // Snow tips
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(tx, ty + (tierH - 1) * PX, PX, PX);
+      ctx.fillRect(tx + wPx - PX, ty + (tierH - 1) * PX, PX, PX);
+      // Twinkling ornament
+      if (halfCols >= 2) {
+        ctx.fillStyle = HOLIDAY_LIGHT_COLORS[(i * 2 + shift) % HOLIDAY_LIGHT_COLORS.length];
+        ctx.fillRect(cx + (i % 2 === 0 ? -PX : PX), ty + PX, PX, PX);
+      }
+    }
+    // Tiny golden star topper
+    ctx.fillStyle = '#ffe600';
+    ctx.fillRect(cx - Math.floor(PX * 0.5), groundY - (hCells + 1) * PX, PX, PX);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(cx - Math.floor(PX * 0.5), groundY - (hCells + 2) * PX, PX, PX);
+  }
+
+  _renderMarketGazebo(ctx, prop, groundY) {
+    const bx = snap(prop.x);
+    const bw = snap(prop.w);
+    const bh = snap(prop.h);
+    const cx = snap(prop.cx);
+    const topY = groundY - bh;
+    const glowing = this._elapsed < this._landmarkGlowUntil.market;
+    const shift = this._reducedMotion ? 0 : Math.floor(this._elapsed * (glowing ? 4 : 1.8));
+
+    // Ground contact shadow
+    ctx.fillStyle = 'rgba(16, 22, 62, 0.36)';
+    ctx.fillRect(bx - PX, groundY, bw + PX * 2, PX);
+
+    // Cozy warm glowing gazebo interior & counter
+    const roofH = PX * 8;
+    const bodyTop = topY + roofH;
+    const bodyH = groundY - bodyTop;
+    ctx.fillStyle = '#3b1814';
+    ctx.fillRect(bx + PX * 2, bodyTop, bw - PX * 4, bodyH);
+    ctx.fillStyle = glowing ? '#fff7a8' : '#ffe66d';
+    ctx.fillRect(bx + PX * 4, bodyTop + PX * 2, bw - PX * 8, Math.max(PX * 5, bodyH - PX * 8));
+
+    // Timber side posts & candy-cane trim accents
+    ctx.fillStyle = '#6e3d19';
+    ctx.fillRect(bx + PX * 2, bodyTop, PX * 2, bodyH);
+    ctx.fillRect(bx + bw - PX * 4, bodyTop, PX * 2, bodyH);
+    ctx.fillStyle = '#9e112e';
+    ctx.fillRect(bx + PX * 2, groundY - PX * 6, bw - PX * 4, PX * 6);
+    ctx.fillStyle = '#dceeff';
+    ctx.fillRect(bx + PX, groundY - PX * 6, bw - PX * 2, PX);
+
+    // Steaming cocoa barrels & festive mugs along the counter
+    for (const ox of [-7, 0, 6]) {
+      const mx = cx + ox * PX;
+      ctx.fillStyle = '#7a3720';
+      ctx.fillRect(mx - PX, groundY - PX * 9, PX * 3, PX * 3);
+      ctx.fillStyle = '#ffe600';
+      ctx.fillRect(mx - PX, groundY - PX * 8, PX * 3, Math.max(2, PX * 0.5));
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(mx, groundY - PX * 10 - (shift % 2) * 2, PX, PX);
+    }
+
+    // Gift crates stacked near counter base
+    ctx.fillStyle = '#ff3b7f';
+    ctx.fillRect(bx + PX * 4, groundY - PX * 3, PX * 3, PX * 3);
+    ctx.fillStyle = '#ffe600';
+    ctx.fillRect(bx + PX * 5, groundY - PX * 3, PX, PX * 3);
+    ctx.fillStyle = '#00f5ff';
+    ctx.fillRect(bx + bw - PX * 8, groundY - PX * 4, PX * 4, PX * 4);
+    ctx.fillStyle = '#ff3b7f';
+    ctx.fillRect(bx + bw - PX * 6, groundY - PX * 4, PX, PX * 4);
+
+    // Pitched red-and-white striped Winter Market Gazebo roof + thick snow cap
+    const tiers = 4;
+    for (let t = 0; t < tiers; t++) {
+      const inset = t * PX * 2;
+      const rx = bx + inset;
+      const rw = Math.max(PX * 6, bw - inset * 2);
+      const ry = bodyTop - (t + 1) * PX * 2;
+      const cols = Math.floor(rw / PX);
+      for (let c = 0; c < cols; c++) {
+        ctx.fillStyle = (c + t) % 2 === 0 ? '#ff2e55' : '#ffffff';
+        ctx.fillRect(rx + c * PX, ry, PX, PX * 2);
+      }
+      ctx.fillStyle = '#e6f6ff';
+      ctx.fillRect(rx, ry, rw, PX);
+    }
+    // Golden lantern finial on roof peak
+    ctx.fillStyle = '#ffe600';
+    ctx.fillRect(cx - PX, topY - PX * 2, PX * 2, PX * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(cx - Math.floor(PX * 0.5), topY - PX * 3, PX, PX);
+
+    // Warm string lights draped under gazebo eaves
+    for (let lx = bx + PX; lx < bx + bw - PX; lx += PX * 2) {
+      ctx.fillStyle = HOLIDAY_LIGHT_COLORS[(Math.floor(lx / PX) + shift) % HOLIDAY_LIGHT_COLORS.length];
+      ctx.fillRect(lx, bodyTop, PX, PX);
+    }
+
+    // Crisp "MARKET" signboard on frieze
+    this._drawMicroText(ctx, 'COCOA', cx, bodyTop + PX * 2, 2, glowing ? '#ffffff' : '#ff2e55', false);
+  }
+
+  _renderToyWorkshop(ctx, prop, groundY) {
+    const bx = snap(prop.x);
+    const bw = snap(prop.w);
+    const bh = snap(prop.h);
+    const cx = snap(prop.cx);
+    const topY = groundY - bh;
+    const glowing = this._elapsed < this._landmarkGlowUntil.lighthouse;
+    const shift = this._reducedMotion ? 0 : Math.floor(this._elapsed * (glowing ? 4.5 : 1.8));
+
+    // Ground contact shadow
+    ctx.fillStyle = 'rgba(16, 22, 62, 0.36)';
+    ctx.fillRect(bx - PX, groundY, bw + PX * 2, PX);
+
+    // Smoking brick chimney on right roof slope
+    ctx.fillStyle = '#5e1628';
+    ctx.fillRect(bx + bw - PX * 8, topY - PX * 2, PX * 3, PX * 8);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(bx + bw - PX * 8.5, topY - PX * 3, PX * 4, PX);
+
+    // Cozy crimson timber workshop cottage walls
+    const roofH = PX * 9;
+    const bodyTop = topY + roofH;
+    const bodyH = groundY - bodyTop;
+    ctx.fillStyle = '#7a2335';
+    ctx.fillRect(bx + PX * 2, bodyTop, bw - PX * 4, bodyH);
+    ctx.fillStyle = '#9e112e';
+    ctx.fillRect(bx + PX * 3, bodyTop, bw - PX * 6, bodyH - PX);
+
+    // Twin candy-cane corner pillars framing the workshop
+    for (const px of [bx + PX, bx + bw - PX * 3]) {
+      for (let py = bodyTop; py < groundY; py += PX) {
+        const stripe = Math.floor((py - bodyTop) / PX) % 2 === 0;
+        ctx.fillStyle = stripe ? '#ff2e55' : '#ffffff';
+        ctx.fillRect(px, py, PX * 2, PX);
+      }
+    }
+
+    // Glowing multi-pane holiday workshop windows with toy silhouettes
+    const winW = PX * 6;
+    const winH = PX * 6;
+    const winY = groundY - PX * 12;
+    for (const wx of [bx + PX * 4, bx + bw - PX * 10]) {
+      ctx.fillStyle = '#241438';
+      ctx.fillRect(wx - 2, winY - 2, winW + 4, winH + 4);
+      ctx.fillStyle = glowing ? '#fff7a8' : '#ffe66d';
+      ctx.fillRect(wx, winY, winW, winH);
+      // Toy box & miniature pine silhouette inside window
+      ctx.fillStyle = '#ff3b7f';
+      ctx.fillRect(wx + PX, winY + PX * 3, PX * 2, PX * 2);
+      ctx.fillStyle = '#00b8cc';
+      ctx.fillRect(wx + PX * 3.5, winY + PX * 4, PX * 2, PX * 2);
+      // Crisp window cross mullions & snowy sill
+      ctx.fillStyle = '#5e2918';
+      ctx.fillRect(wx + winW * 0.5 - 1, winY, 2, winH);
+      ctx.fillRect(wx, winY + winH * 0.5 - 1, winW, 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(wx - PX * 0.5, winY + winH, winW + PX, PX);
+    }
+
+    // Festive emerald workshop doorway + wreath + golden knob
+    const doorW = PX * 5;
+    const doorH = PX * 9;
+    ctx.fillStyle = '#0f6e33';
+    ctx.fillRect(cx - doorW * 0.5, groundY - doorH, doorW, doorH);
+    ctx.fillStyle = '#28c75e';
+    ctx.fillRect(cx - doorW * 0.5 + PX, groundY - doorH + PX, doorW - PX * 2, doorH - PX * 2);
+    ctx.fillStyle = '#ffe600';
+    ctx.fillRect(cx + PX, groundY - PX * 4, PX, PX);
+    ctx.fillStyle = '#ff2e55';
+    ctx.fillRect(cx - PX * 0.5, groundY - PX * 7, PX, PX);
+
+    // Steep snow-laden emerald workshop gable roof
+    for (let t = 0; t < 4; t++) {
+      const inset = t * PX * 2.5;
+      const rx = bx + inset;
+      const rw = Math.max(PX * 6, bw - inset * 2);
+      const ry = bodyTop - (t + 1) * PX * 2;
+      ctx.fillStyle = '#0f6e33';
+      ctx.fillRect(rx, ry, rw, PX * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(rx, ry, rw, PX);
+    }
+
+    // Glowing North Pole beacon sign & star finial on roof peak
+    const beaconCol = shift % 2 === 0 ? '#ffe600' : '#00f5ff';
+    ctx.fillStyle = '#120a33';
+    ctx.fillRect(cx - PX * 7, bodyTop - PX * 5, PX * 14, PX * 4);
+    ctx.fillStyle = beaconCol;
+    ctx.fillRect(cx - PX * 7, bodyTop - PX * 5, PX * 14, PX * 0.6);
+    this._drawMicroText(ctx, 'TOYS', cx, bodyTop - PX * 4, 2, glowing ? '#ffffff' : '#ffe600', false);
+    ctx.fillStyle = beaconCol;
+    ctx.fillRect(cx - PX, topY - PX * 2, PX * 2, PX * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(cx - Math.floor(PX * 0.5), topY - PX * 3, PX, PX);
+
+    // Chasing holiday lights along eaves
+    for (let lx = bx + PX; lx < bx + bw - PX; lx += PX * 2) {
+      ctx.fillStyle = HOLIDAY_LIGHT_COLORS[(Math.floor(lx / PX) + shift) % HOLIDAY_LIGHT_COLORS.length];
+      ctx.fillRect(lx, bodyTop, PX, PX);
     }
   }
 
@@ -8476,17 +9718,21 @@ export class FireworksEngine {
     ctx.fillRect(x - PX, topY - PX * 4, PX * 4, PX);
   }
 
-  _renderSnowflakes(ctx) {
+  _renderSnowflakes(ctx, layer = 'all') {
     const t = this._elapsed;
     const count = this._reducedMotion ? Math.floor(this._snowflakes.length * 0.55) : this._snowflakes.length;
+    ctx.save();
     for (let i = 0; i < count; i++) {
       const sf = this._snowflakes[i];
+      if (layer !== 'all' && (sf.layer || 'fg') !== layer) continue;
       const sway = this._reducedMotion ? 0 : Math.sin(t * sf.swayFreq + sf.phase) * sf.swayAmp;
       const gx = snap(sf.x + sway);
       const gy = snap(sf.y);
+      ctx.globalAlpha = sf.alpha ?? 1;
       ctx.fillStyle = sf.color;
       ctx.fillRect(gx, gy, sf.size * PX, sf.size * PX);
     }
+    ctx.restore();
   }
 
   _renderChristmasTreeLandmark(ctx, prop, groundY) {
@@ -8957,6 +10203,22 @@ export class FireworksEngine {
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(x - PX * 2, y - PX * 10.5, PX * 4, PX);
         ctx.fillRect(x + PX * 1.5, y - PX * 12, PX, PX);
+      } else if (sm.hatStyle === 'beanie') {
+        ctx.fillStyle = sm.scarfColor;
+        ctx.fillRect(x - PX * 1.8, y - PX * 12, PX * 3.6, PX * 2);
+        ctx.fillStyle = '#ffe66d';
+        ctx.fillRect(x - PX * 1.8, y - PX * 11, PX * 3.6, Math.max(2, PX * 0.5));
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(x - PX * 2, y - PX * 10.4, PX * 4, PX * 0.7);
+        ctx.fillRect(x - PX * 0.5, y - PX * 13, PX, PX);
+      } else if (sm.hatStyle === 'elf') {
+        ctx.fillStyle = '#178a42';
+        ctx.fillRect(x - PX * 1.8, y - PX * 12, PX * 3.6, PX * 2);
+        ctx.fillRect(x - PX * 0.5, y - PX * 13.5, PX * 2, PX * 1.5);
+        ctx.fillStyle = '#ff2e55';
+        ctx.fillRect(x - PX * 2, y - PX * 10.4, PX * 4, PX * 0.8);
+        ctx.fillStyle = '#ffe600';
+        ctx.fillRect(x + PX * 1.4, y - PX * 13, PX, PX);
       } else {
         ctx.fillStyle = '#140b2c';
         ctx.fillRect(x - PX * 2.5, y - PX * 10.5, PX * 5, PX);
@@ -9027,7 +10289,7 @@ export class FireworksEngine {
     ctx.fillStyle = '#ffaa33';
     ctx.fillRect(x, y - PX * 11, PX * 1.5, PX * 0.4);
 
-    // 6. Detailed Top Hat (with holly) or drooping Santa Hat
+    // 6. Detailed Top Hat (with holly), drooping Santa Hat, Knit Beanie, or Elf Hat
     if (sm.hatStyle === 'santa') {
       ctx.fillStyle = '#ff2e55';
       ctx.fillRect(x - PX * 2, y - PX * 15, PX * 4, PX * 2);
@@ -9036,6 +10298,25 @@ export class FireworksEngine {
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(x - PX * 2.5, y - PX * 13.5, PX * 5, PX);
       ctx.fillRect(x + PX * 2.5, y - PX * 14.5, PX * 1.2, PX * 1.2);
+    } else if (sm.hatStyle === 'beanie') {
+      ctx.fillStyle = sm.scarfColor;
+      ctx.fillRect(x - PX * 2.2, y - PX * 15.4, PX * 4.4, PX * 2.4);
+      ctx.fillStyle = '#ffe66d';
+      ctx.fillRect(x - PX * 2.2, y - PX * 14.3, PX * 4.4, Math.max(2, PX * 0.6));
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(x - PX * 2.5, y - PX * 13.4, PX * 5, PX * 0.8);
+      ctx.fillRect(x - PX * 0.6, y - PX * 16.6, PX * 1.3, PX * 1.3);
+    } else if (sm.hatStyle === 'elf') {
+      ctx.fillStyle = '#178a42';
+      ctx.fillRect(x - PX * 2.2, y - PX * 15.2, PX * 4.4, PX * 2.2);
+      ctx.fillRect(x - PX, y - PX * 16.8, PX * 3, PX * 1.8);
+      ctx.fillRect(x + PX, y - PX * 16.6, PX * 2, PX);
+      ctx.fillStyle = '#28c75e';
+      ctx.fillRect(x - PX, y - PX * 16.4, PX, PX * 1.6);
+      ctx.fillStyle = '#ff2e55';
+      ctx.fillRect(x - PX * 2.5, y - PX * 13.5, PX * 5, PX * 0.9);
+      ctx.fillStyle = '#ffe600';
+      ctx.fillRect(x + PX * 2.6, y - PX * 15.8, PX * 1.2, PX * 1.2);
     } else {
       ctx.fillStyle = '#140b2c';
       ctx.fillRect(x - PX * 3, y - PX * 13.5, PX * 6, PX);
@@ -9047,6 +10328,15 @@ export class FireworksEngine {
       ctx.fillRect(x + PX, y - PX * 15, PX, PX);
       ctx.fillStyle = '#ffe600';
       ctx.fillRect(x + PX * 1.5, y - PX * 14.5, 2, 2);
+    }
+
+    // Subtle celebration sparkle around newly built player snowmen
+    if (sm.buildPopTimer > 0 && Math.floor(this._elapsed * 14) % 2 === 0) {
+      ctx.fillStyle = '#ffe600';
+      ctx.fillRect(x - PX * 5, y - PX * 13, PX, PX);
+      ctx.fillRect(x + PX * 4, y - PX * 14, PX, PX);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(x, y - PX * 18, PX, PX);
     }
   }
 
@@ -9670,8 +10960,6 @@ export class FireworksEngine {
     snapEngine._countdownRemainingMs = this._countdownRemainingMs;
     snapEngine._isCelebration = this._isCelebration;
     snapEngine._hasUnclaimedAdvent = this._hasUnclaimedAdvent;
-    snapEngine._beatPhase = this._beatPhase;
-    snapEngine._rhythmCombo = this._rhythmCombo;
     snapEngine._skyView = { ...this._skyView };
     snapEngine._bayBoat360 = { ...this._bayBoat360 };
     snapEngine._landmarkGlowUntil = { ...this._landmarkGlowUntil };
@@ -9698,6 +10986,30 @@ export class FireworksEngine {
       }
     }
     snapEngine.setWishLanterns(this._wishLanternData);
+
+    // Preserve interactive snowdrifts & player-built snowmen cleanly in HD postcards
+    if (this._snowDriftCols.length > 0 && snapEngine._cols > 0) {
+      const nextDrifts = new Array(snapEngine._cols);
+      for (let c = 0; c < snapEngine._cols; c++) {
+        const srcIdx = Math.min(this._snowDriftCols.length - 1, Math.floor((c / snapEngine._cols) * this._snowDriftCols.length));
+        nextDrifts[c] = this._snowDriftCols[srcIdx] || 0;
+      }
+      snapEngine._snowDriftCols = nextDrifts;
+    }
+    if (this._snowDrift360Cols.length === 72) {
+      snapEngine._snowDrift360Cols = [...this._snowDrift360Cols];
+    }
+    const snapGroundY = snapEngine._getTownGroundY();
+    snapEngine._builtSnowmen = this._builtSnowmen.map((sm) => {
+      const frac = Number.isFinite(sm.xNorm) ? sm.xNorm : sm.x / Math.max(1, this._width || w);
+      return {
+        ...sm,
+        x: snap(clamp(frac * w, PX * 8, Math.max(PX * 10, w - PX * 8))),
+        y: snapGroundY,
+        buildPopTimer: 0,
+      };
+    });
+    snapEngine._builtSnowmen360 = this._builtSnowmen360.map((sm) => ({ ...sm, buildPopTimer: 0 }));
 
     // Light up extra festive windows in celebration mode
     if (snapEngine._mode === 'celebration') {
@@ -9745,6 +11057,8 @@ export class FireworksEngine {
       snapEngine._shootingStar360 = this._shootingStar360 ? { ...this._shootingStar360 } : null;
       snapEngine._santa360 = { ...this._santa360 };
       snapEngine._santa360Dust = this._santa360Dust.map((d) => ({ ...d }));
+      snapEngine._snowflakes360 = this._snowflakes360.map((sf) => ({ ...sf }));
+      snapEngine._windStreaks360 = this._windStreaks360.map((ws) => ({ ...ws }));
 
       if (snapEngine._particles.length < 24) {
         const yaw = snapEngine._skyView.yawDeg;

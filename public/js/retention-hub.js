@@ -200,6 +200,11 @@ export class RetentionHubController {
     }
 
     // Dynamic sub-containers so forms keep focus across live updates
+    this._snowStatEl = null;
+    this._snowCountEl = null;
+    this._snowMeterBarEl = null;
+    this._snowMeterFillEl = null;
+    this._snowPlowBtnEl = null;
     this._townWeatherContainer = null;
     this._townPropsContainer = null;
     this._townVillagerContainer = null;
@@ -499,6 +504,8 @@ export class RetentionHubController {
     if (!this._open) return;
     if (this._activeTab === 'zones') {
       this._updateZoneCountdowns();
+    } else if (this._activeTab === 'town') {
+      this._updateTownSnowStatus();
     } else if (this._activeTab === 'advent') {
       // Refresh Advent countdown labels gently if any days are locked
       const lockedButtons = this._panels
@@ -603,6 +610,7 @@ export class RetentionHubController {
         this._renderPassportTab();
         break;
       case 'town':
+        this._updateTownSnowStatus();
         this._renderTownWeatherGrid();
         this._renderTownPropsGrid();
         this._syncVillagerHatUnlocks();
@@ -793,6 +801,13 @@ export class RetentionHubController {
 
     const frag = document.createDocumentFragment();
 
+    // Plaza Snowdrifts section
+    const snowSection = el('section', 'customizer-section');
+    const snowHeading = el('h3', 'customizer-heading');
+    snowHeading.textContent = '❄ PLAZA SNOWDRIFTS';
+    const snowCard = this._buildTownSnowCard();
+    snowSection.append(snowHeading, snowCard);
+
     // Weather section
     const weatherSection = el('section', 'customizer-section');
     const weatherHeading = el('h3', 'customizer-heading');
@@ -814,12 +829,108 @@ export class RetentionHubController {
     this._townVillagerContainer = this._buildVillagerForm();
     villagerSection.append(villagerHeading, this._townVillagerContainer);
 
-    frag.append(weatherSection, propsSection, villagerSection);
+    frag.append(snowSection, weatherSection, propsSection, villagerSection);
     panel.replaceChildren(frag);
 
+    this._updateTownSnowStatus();
     this._renderTownWeatherGrid();
     this._renderTownPropsGrid();
     this._syncVillagerHatUnlocks();
+  }
+
+  _buildTownSnowCard() {
+    const card = el('div', 'snow-control-card');
+
+    const top = el('div', 'snow-control-top');
+    const stat = el('span', 'snow-control-stat');
+    stat.textContent = 'DRIFT DEPTH: 0%';
+    this._snowStatEl = stat;
+
+    const count = el('span', 'snow-control-count');
+    count.textContent = '⛄ 0 BUILT';
+    this._snowCountEl = count;
+    top.append(stat, count);
+
+    const meterBar = el('div', 'snow-meter-bar', {
+      role: 'progressbar',
+      'aria-label': 'Plaza snowdrift depth',
+      'aria-valuemin': '0',
+      'aria-valuemax': '100',
+      'aria-valuenow': '0',
+    });
+    const meterFill = el('span', 'snow-meter-fill');
+    meterBar.appendChild(meterFill);
+    this._snowMeterBarEl = meterBar;
+    this._snowMeterFillEl = meterFill;
+
+    const footer = el('div', 'snow-control-footer');
+    const hint = el('p', 'snow-control-hint');
+    hint.textContent = 'TAP OR DRAG SNOWDRIFTS TO SHOVEL & BUILD SNOWMEN!';
+
+    const plowBtn = el('button', 'pixel-btn btn-cyan snow-plow-btn', { type: 'button' });
+    plowBtn.textContent = '🚜 SNOW PLOW SWEEP';
+    plowBtn.addEventListener('click', () => {
+      const res =
+        this._fireworks && typeof this._fireworks.triggerSnowPlowSweep === 'function'
+          ? this._fireworks.triggerSnowPlowSweep()
+          : { clearedCells: 0 };
+      const cleared = Math.max(0, Math.round(Number(res?.clearedCells) || 0));
+
+      if (this._audio && typeof this._audio.playSnowScoop === 'function') {
+        this._audio.playSnowScoop();
+      }
+
+      if (cleared > 0) {
+        const bonusStars = Math.max(2, Math.min(12, Math.round(cleared / 15)));
+        const scoopAmt = Math.max(1, Math.round(cleared / 8));
+        if (this._store && typeof this._store.recordSnowScoop === 'function') {
+          this._store.recordSnowScoop({ amount: scoopAmt, stars: bonusStars });
+        }
+        this.showToast({
+          icon: '🚜',
+          title: `SNOW PLOW SWEEP! +${bonusStars}★`,
+          sub: 'Plaza snowdrifts cleared in a sparkle wave!',
+        });
+        this._announce(`Snow plow sweep cleared the plaza! Plus ${bonusStars} bonus stars.`);
+      } else {
+        this.showToast({
+          icon: '❄',
+          title: 'PLAZA ALREADY CLEAR!',
+          sub: 'Wait for fresh snow or switch to Blizzard!',
+        });
+        this._announce('Plaza snowdrifts are already clear.');
+      }
+
+      this._updateTownSnowStatus();
+    });
+    this._snowPlowBtnEl = plowBtn;
+
+    footer.append(hint, plowBtn);
+    card.append(top, meterBar, footer);
+    return card;
+  }
+
+  _updateTownSnowStatus() {
+    const status =
+      this._fireworks && typeof this._fireworks.getSnowStatus === 'function'
+        ? this._fireworks.getSnowStatus()
+        : { depthPct: 0, piledCells: 0, builtSnowmenCount: 0 };
+    const depthPct = Math.max(0, Math.min(100, Math.round(Number(status?.depthPct) || 0)));
+    const builtCount = Math.max(0, Math.floor(Number(status?.builtSnowmenCount) || 0));
+
+    if (this._snowStatEl) {
+      this._snowStatEl.textContent = `DRIFT DEPTH: ${depthPct}%`;
+    }
+    if (this._snowCountEl) {
+      this._snowCountEl.textContent = `⛄ ${builtCount} BUILT`;
+    }
+    if (this._snowMeterBarEl) {
+      this._snowMeterBarEl.setAttribute('aria-valuenow', String(depthPct));
+    }
+    if (this._snowMeterFillEl) {
+      this._snowMeterFillEl.style.width = `${depthPct}%`;
+      this._snowMeterFillEl.classList.toggle('is-deep', depthPct >= 65);
+    }
   }
 
   _renderTownWeatherGrid() {
@@ -1639,7 +1750,8 @@ export class RetentionHubController {
       ? {
           stars: s.stars,
           stamps: s.earnedStamps.length,
-          bestCombo: s.stats.bestRhythmCombo,
+          snowmen: s.stats.snowmenBuilt || 0,
+          snowScooped: s.stats.snowScooped || 0,
           zones: s.celebratedZones.length,
         }
       : {};

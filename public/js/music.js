@@ -857,44 +857,6 @@ export class ChiptunePlayer {
     return this.getState();
   }
 
-  getBeatInfo() {
-    const fallbackBpm = this._data?.bpm || this._tracks[this._trackIndex]?.bpm || 120;
-    const ctx = this._audio && this._audio.getContext();
-    const playing = Boolean(
-      this._playing &&
-        !this._pausedByVisibility &&
-        ctx &&
-        ctx.state === 'running' &&
-        this._data &&
-        Number.isFinite(this._data.bpm) &&
-        this._data.bpm > 0
-    );
-
-    if (!playing) {
-      return {
-        playing: false,
-        bpm: fallbackBpm,
-        beatPhase: 0,
-        distToBeatSec: Infinity,
-        onBeat: false,
-      };
-    }
-
-    const bpm = this._data.bpm;
-    const secPerBeat = 60 / bpm;
-    const currentBeat = this._nextBeat + (ctx.currentTime - this._nextNoteTime) / secPerBeat;
-    const beatPhase = ((currentBeat % 1) + 1) % 1;
-    const distToBeatSec = Math.min(beatPhase, 1 - beatPhase) * secPerBeat;
-
-    return {
-      playing: true,
-      bpm,
-      beatPhase,
-      distToBeatSec,
-      onBeat: distToBeatSec <= 0.19,
-    };
-  }
-
   getTracks() {
     return this._tracks.map((t, index) => ({
       index,
