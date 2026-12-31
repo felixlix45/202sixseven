@@ -97,9 +97,13 @@ const chargeMultEl = document.getElementById('charge-mult');
 const chargeSegEls = Array.from(chargeHudEl.querySelectorAll('.charge-seg'));
 
 const CHARGE_SHOW_DELAY_MS = 120;
+const PROP_HOLD_TO_CHARGE_MS = 260;
 const CHARGE_TAP_MAX_MS = 130;
 const CHARGE_FULL_DURATION_MS = 1480;
 const PAN_THRESHOLD_PX = 10;
+const TOUCH_PAN_THRESHOLD_PX = 8;
+const TOUCH_PAN_CANCEL_CHARGE_MAX = 0.25;
+const TOUCH_PAN_DIAG_RATIO = 0.75;
 const MAX_CHARGE_PATTERNS = ['six', 'starburst', 'seven', 'heart'];
 const PASSPORT_TOWN_TYPES = new Set([
   'tree',
@@ -185,6 +189,7 @@ const chargeState = {
   maxPlayed: false,
   isPanning: false,
   isFlatPanning: false,
+  downOnTownProp: false,
 };
 
 const snowShovelState = {
@@ -956,6 +961,7 @@ function cancelChargeState() {
   chargeState.maxPlayed = false;
   chargeState.isPanning = false;
   chargeState.isFlatPanning = false;
+  chargeState.downOnTownProp = false;
 
   fireworks.setChargePreview({ active: false });
   hideChargeHud();
@@ -964,10 +970,11 @@ function cancelChargeState() {
 function updateChargeHold() {
   if (!chargeState.active || chargeState.isPanning || chargeState.isFlatPanning) return;
 
+  const showDelayMs = chargeState.downOnTownProp ? PROP_HOLD_TO_CHARGE_MS : CHARGE_SHOW_DELAY_MS;
   const elapsed = performance.now() - chargeState.downPerfMs;
-  if (elapsed < CHARGE_SHOW_DELAY_MS) return;
+  if (elapsed < showDelayMs) return;
 
-  const charge = Math.max(0, Math.min(1, (elapsed - CHARGE_SHOW_DELAY_MS) / CHARGE_FULL_DURATION_MS));
+  const charge = Math.max(0, Math.min(1, (elapsed - showDelayMs) / CHARGE_FULL_DURATION_MS));
   chargeState.charge = charge;
   chargeState.previewShown = true;
 
@@ -1797,21 +1804,17 @@ window.addEventListener('pointerdown', (e) => {
     return;
   }
 
-  if (
-    !skyCamera.isActive() &&
-    fireworks.hitTestTownProp(e.clientX, e.clientY) &&
-    fireworks.clickTownProp(e.clientX, e.clientY)
-  ) {
-    setSantaHover(false);
-    setTownHover(false);
-    return;
-  }
-
   if (snowShovelState.active || chargeState.active) return;
+
+  const downOnTownProp =
+    !skyCamera.isActive() &&
+    typeof fireworks.hitTestTownProp === 'function' &&
+    fireworks.hitTestTownProp(e.clientX, e.clientY);
 
   const { lx, ly } = getCanvasLocalPoint(e.clientX, e.clientY);
   const overSkyProp = skyCamera.isActive() && fireworks.hitTestTownProp(e.clientX, e.clientY);
   if (
+    !downOnTownProp &&
     !overSkyProp &&
     typeof fireworks.isSnowBandHit === 'function' &&
     fireworks.isSnowBandHit(lx, ly)
@@ -1841,6 +1844,7 @@ window.addEventListener('pointerdown', (e) => {
   chargeState.maxPlayed = false;
   chargeState.isPanning = false;
   chargeState.isFlatPanning = false;
+  chargeState.downOnTownProp = downOnTownProp;
 });
 
 window.addEventListener('pointermove', (e) => {
@@ -1905,6 +1909,12 @@ window.addEventListener('pointermove', (e) => {
   const skyState = skyCamera.getState();
   const canDragPan = skyState.active && skyState.sensorMode === 'drag';
   const canFlatPan = !skyState.active;
+  const isTouch = chargeState.pointerType === 'touch';
+  const panThreshold = isTouch ? TOUCH_PAN_THRESHOLD_PX : PAN_THRESHOLD_PX;
+  const diagRatio = isTouch ? TOUCH_PAN_DIAG_RATIO : 0.9;
+  const canStartFlatPan =
+    canFlatPan &&
+    (!chargeState.previewShown || (isTouch && chargeState.charge < TOUCH_PAN_CANCEL_CHARGE_MAX));
 
   if (chargeState.isPanning) {
     skyCamera.panByPixels(dx, dy, window.innerWidth, window.innerHeight);
@@ -1935,11 +1945,13 @@ window.addEventListener('pointermove', (e) => {
       updateSkyCompassUI();
       return;
     }
-  } else if (canFlatPan && !chargeState.previewShown) {
+  } else if (canStartFlatPan) {
     const startDx = e.clientX - chargeState.startX;
     const startDy = e.clientY - chargeState.startY;
-    if (Math.abs(startDx) > PAN_THRESHOLD_PX && Math.abs(startDx) >= Math.abs(startDy) * 0.9) {
+    if (Math.abs(startDx) > panThreshold && Math.abs(startDx) >= Math.abs(startDy) * diagRatio) {
       chargeState.isFlatPanning = true;
+      chargeState.previewShown = false;
+      chargeState.charge = 0;
       fireworks.setChargePreview({ active: false });
       hideChargeHud();
       if (typeof fireworks.panFlatByPixels === 'function') {
@@ -1989,16 +2001,34 @@ window.addEventListener('pointerup', (e) => {
     return;
   }
 
+  const downOnTownProp = chargeState.downOnTownProp;
+  const previewShown = chargeState.previewShown;
+  const startX = chargeState.startX;
+  const startY = chargeState.startY;
+  const showDelayMs = downOnTownProp ? PROP_HOLD_TO_CHARGE_MS : CHARGE_SHOW_DELAY_MS;
   const elapsed = performance.now() - chargeState.downPerfMs;
   const charge =
-    elapsed < CHARGE_SHOW_DELAY_MS
+    elapsed < showDelayMs
       ? 0
-      : Math.max(0, Math.min(1, (elapsed - CHARGE_SHOW_DELAY_MS) / CHARGE_FULL_DURATION_MS));
-  const scale = elapsed < CHARGE_TAP_MAX_MS ? 1 : 1 + charge * 1.8;
+      : Math.max(0, Math.min(1, (elapsed - showDelayMs) / CHARGE_FULL_DURATION_MS));
+  const scale = elapsed < CHARGE_TAP_MAX_MS || !previewShown ? 1 : 1 + charge * 1.8;
   const launchX = Number.isFinite(e.clientX) ? e.clientX : chargeState.clientX;
   const launchY = Number.isFinite(e.clientY) ? e.clientY : chargeState.clientY;
+  const moveDist = Math.hypot(launchX - startX, launchY - startY);
 
   cancelChargeState();
+
+  if (
+    !skyCamera.isActive() &&
+    !previewShown &&
+    downOnTownProp &&
+    moveDist <= PAN_THRESHOLD_PX
+  ) {
+    if (fireworks.clickTownProp(startX, startY) || fireworks.clickTownProp(launchX, launchY)) {
+      setTownHover(false);
+      return;
+    }
+  }
 
   if (skyCamera.isActive() && elapsed < CHARGE_SHOW_DELAY_MS) {
     if (
