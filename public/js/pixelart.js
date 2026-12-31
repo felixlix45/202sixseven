@@ -1363,6 +1363,20 @@ export class CharacterStage {
     this.start();
   }
 
+  skipToVibe() {
+    this.reset();
+    this._ensureSize();
+    this._riseProgress = 1;
+    this._isSevenActive = true;
+    this._flipFired = true;
+    this._flyingSix = null;
+    this._vibeIntro = 1;
+    this._shakeTime = 0;
+    this._bannerTime = 0;
+    this._setPhase('six_seven_vibe');
+    this.start();
+  }
+
   setReaction(mood) {
     const nextMood = VALID_MOODS.has(mood) ? mood : 'smirk';
     this._mood = nextMood;

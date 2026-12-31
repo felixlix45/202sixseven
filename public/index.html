@@ -273,10 +273,22 @@
       <section id="countdown-stage" class="countdown-stage" aria-labelledby="countdown-heading">
         <div class="countdown-header">
           <h2 id="countdown-heading" class="year-badge">
-            <span class="year-old">2026</span>
+            <span id="year-old" class="year-old">2026</span>
             <span class="year-arrow" aria-hidden="true">→</span>
-            <span class="year-new">2027</span>
+            <span id="year-new" class="year-new">2027</span>
           </h2>
+          <button
+            type="button"
+            id="btn-countdown-tz"
+            class="btn-countdown-tz"
+            aria-expanded="false"
+            aria-controls="hud-menu"
+            aria-label="Change timezone (currently UTC)"
+            title="Change timezone"
+          >
+            <span id="countdown-tz-text">UTC</span>
+            <span class="tz-caret" aria-hidden="true">▾</span>
+          </button>
           <button type="button" id="btn-minimize-countdown" class="btn-minimize-countdown" aria-label="Minimize countdown" title="Minimize countdown (H)">–</button>
         </div>
 
@@ -295,6 +307,10 @@
         </div>
 
         <p id="target-subtitle" class="countdown-whisper">2027 UTC · HOLD SKY FOR MEGA FIREWORKS · CLICK TOWN!</p>
+
+        <button type="button" id="btn-back-2027-jokes" class="pixel-btn btn-back-jokes" hidden>
+          ← BACK TO 2027 JOKES
+        </button>
       </section>
 
       <!-- Celebration Mode (Center-Stage Theater when 2027 Hits!) -->
@@ -334,6 +350,7 @@
             <button type="button" id="btn-replay-flip" class="pixel-btn btn-magenta">6→7 REPLAY</button>
             <button type="button" id="btn-salvo" class="pixel-btn btn-lime">🎆 SALVO!</button>
             <button type="button" id="btn-autoplay" class="pixel-btn btn-violet" aria-pressed="true">AUTO: ON</button>
+            <button type="button" id="btn-start-2028" class="pixel-btn btn-next-year">2028 COUNTDOWN →</button>
           </div>
         </div>
       </section>

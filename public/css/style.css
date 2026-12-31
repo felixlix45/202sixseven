@@ -731,7 +731,9 @@ body:not(.is-celebrating) .stage-main {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  max-width: 100%;
 }
 
 .year-badge {
@@ -763,6 +765,49 @@ body:not(.is-celebrating) .stage-main {
   text-shadow:
     2px 2px 0 #00354a,
     0 0 10px rgba(0, 245, 255, 0.55);
+}
+
+.btn-countdown-tz {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-block-size: 28px;
+  padding: 5px 9px;
+  font-family: inherit;
+  font-size: clamp(0.42rem, 0.38rem + 0.24vw, 0.58rem);
+  letter-spacing: 0.05em;
+  line-height: 1;
+  color: var(--neon-gold);
+  background: rgba(11, 8, 32, 0.92);
+  border: 2px solid var(--neon-cyan);
+  box-shadow:
+    2px 2px 0 #050312,
+    0 0 10px rgba(0, 245, 255, 0.24);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn-countdown-tz:hover,
+.btn-countdown-tz:focus-visible,
+.btn-countdown-tz[aria-expanded="true"] {
+  background: #102a46;
+  color: #fff7a8;
+  border-color: var(--neon-gold);
+  box-shadow:
+    2px 2px 0 #050312,
+    0 0 14px rgba(255, 230, 0, 0.4);
+  outline: none;
+}
+
+.btn-countdown-tz .tz-caret {
+  color: var(--neon-cyan);
+  font-size: 0.95em;
+}
+
+.btn-countdown-tz:hover .tz-caret,
+.btn-countdown-tz[aria-expanded="true"] .tz-caret {
+  color: var(--neon-gold);
 }
 
 .btn-minimize-countdown {
@@ -863,6 +908,35 @@ body.is-final-ten .countdown-frame {
   text-shadow:
     1px 1px 0 rgba(5, 3, 18, 0.92),
     0 0 8px rgba(5, 3, 18, 0.85);
+}
+
+.btn-back-jokes {
+  pointer-events: auto;
+  margin-top: 2px;
+  border-color: var(--neon-gold);
+  color: var(--neon-gold);
+  background: rgba(15, 11, 38, 0.92);
+  font-size: clamp(0.46rem, 0.4rem + 0.25vw, 0.58rem);
+  padding: 8px 14px;
+  box-shadow:
+    inset 2px 2px 0 rgba(255, 230, 0, 0.16),
+    inset -2px -2px 0 rgba(5, 3, 18, 0.6),
+    3px 3px 0 #050312,
+    0 0 12px rgba(255, 230, 0, 0.24);
+}
+
+.btn-back-jokes[hidden] {
+  display: none;
+}
+
+.btn-back-jokes:hover,
+.btn-back-jokes:focus-visible {
+  background: #2b2109;
+  color: #fff7a8;
+  box-shadow:
+    inset 2px 2px 0 rgba(255, 247, 168, 0.35),
+    3px 3px 0 #050312,
+    0 0 16px rgba(255, 230, 0, 0.45);
 }
 
 /* ==================== CELEBRATION THEATER ==================== */
@@ -1072,6 +1146,22 @@ body.is-final-ten .countdown-frame {
   border-color: var(--ink-muted);
   color: var(--ink-muted);
   background: #171528;
+}
+
+.btn-next-year {
+  border-color: var(--neon-cyan);
+  color: #070516;
+  background: var(--neon-cyan);
+  box-shadow:
+    inset 2px 2px 0 rgba(255, 255, 255, 0.5),
+    inset -2px -2px 0 rgba(0, 120, 150, 0.65),
+    3px 3px 0 #050312;
+}
+
+.btn-next-year:hover,
+.btn-next-year:focus-visible {
+  background: #7dfbff;
+  color: #070516;
 }
 
 /* ==================== FLOATING 8-BIT FIREWORK CHARGE GAUGE ==================== */

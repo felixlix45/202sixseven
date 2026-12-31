@@ -10,6 +10,9 @@ import { RetentionHubController } from './retention-hub.js';
 
 const SYNC_INTERVAL_MS = 30_000;
 const FALLBACK_TARGET_UTC_MS = Date.UTC(2027, 0, 1, 0, 0, 0);
+const TARGET_2028_UTC_MS = Date.UTC(2028, 0, 1, 0, 0, 0);
+const MODE_2028_STORAGE_KEY = 'ny2027_countdown_2028_mode';
+const TZ_STORAGE_KEY = 'ny2027_selected_tz';
 
 const TZ_LABELS = {
   '0': 'UTC',
@@ -74,8 +77,14 @@ const btnMinimizeCountdownEl = document.getElementById('btn-minimize-countdown')
 
 const countdownStageEl = document.getElementById('countdown-stage');
 const celebrationStageEl = document.getElementById('celebration-stage');
+const yearOldEl = document.getElementById('year-old');
+const yearNewEl = document.getElementById('year-new');
+const countdownCanvasEl = document.getElementById('countdown-canvas');
 const countdownSrTextEl = document.getElementById('countdown-sr-text');
 const targetSubtitleEl = document.getElementById('target-subtitle');
+const btnCountdownTzEl = document.getElementById('btn-countdown-tz');
+const countdownTzTextEl = document.getElementById('countdown-tz-text');
+const btnBack2027JokesEl = document.getElementById('btn-back-2027-jokes');
 
 const jokePanelEl = document.getElementById('joke-panel');
 const jokeTagEl = document.getElementById('joke-tag');
@@ -89,6 +98,7 @@ const btnNextJokeEl = document.getElementById('btn-next-joke');
 const btnReplayFlipEl = document.getElementById('btn-replay-flip');
 const btnSalvoEl = document.getElementById('btn-salvo');
 const btnAutoplayEl = document.getElementById('btn-autoplay');
+const btnStart2028El = document.getElementById('btn-start-2028');
 const srAnnouncerEl = document.getElementById('sr-announcer');
 
 const chargeHudEl = document.getElementById('charge-hud');
@@ -134,6 +144,7 @@ const state = {
   previewPerfStart: 0,
 
   isCelebrating: false,
+  countdownTo2028: false,
   jokesStarted: false,
   jokeFallbackTimer: null,
   fireworksMode: 'ambient',
@@ -211,16 +222,49 @@ function formatUtcOffset(offsetMinutes) {
   return mins === 0 ? `UTC${sign}${hrs}` : `UTC${sign}${hrs}:${String(mins).padStart(2, '0')}`;
 }
 
+const IANA_TZ_CODES = {
+  'Asia/Jakarta': 'WIB',
+  'Asia/Pontianak': 'WIB',
+  'Asia/Makassar': 'WITA',
+  'Asia/Jayapura': 'WIT',
+  'Asia/Singapore': 'SGT',
+  'Asia/Kuala_Lumpur': 'MYT',
+  'Asia/Bangkok': 'ICT',
+  'Asia/Manila': 'PHT',
+  'Asia/Tokyo': 'JST',
+  'Asia/Seoul': 'KST',
+  'Asia/Shanghai': 'CST',
+  'Asia/Hong_Kong': 'HKT',
+  'Asia/Taipei': 'CST',
+  'Asia/Kolkata': 'IST',
+  'Asia/Dubai': 'GST',
+};
+
+function getLocalTzAbbrev(offsetMinutes) {
+  try {
+    const iana = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (iana && IANA_TZ_CODES[iana]) return IANA_TZ_CODES[iana];
+    const parts = new Intl.DateTimeFormat('en-US', { timeZoneName: 'short' }).formatToParts(new Date());
+    const tzPart = parts.find((p) => p.type === 'timeZoneName')?.value;
+    if (tzPart && /^[A-Z]{2,5}$/.test(tzPart)) return tzPart;
+  } catch {
+    // Fallback cleanly to UTC offset below
+  }
+  return formatUtcOffset(offsetMinutes);
+}
+
 function getSelectedTzShortLabel() {
   if (state.tzKey === 'local') {
-    return formatUtcOffset(state.tzOffsetMinutes);
+    return getLocalTzAbbrev(state.tzOffsetMinutes);
   }
   return TZ_LABELS[state.tzKey] || formatUtcOffset(state.tzOffsetMinutes);
 }
 
 function initLocalOptionLabel() {
   const localMins = getLocalOffsetMinutes();
-  tzLocalOptionEl.textContent = `Local (${formatUtcOffset(localMins)})`;
+  const code = getLocalTzAbbrev(localMins);
+  const offset = formatUtcOffset(localMins);
+  tzLocalOptionEl.textContent = code === offset ? `Local (${offset})` : `Local (${code} · ${offset})`;
 }
 
 // Authoritative Synced Time Helpers
@@ -228,8 +272,62 @@ function getRealServerNowMs() {
   return Date.now() + state.serverOffsetMs;
 }
 
-function getTargetMidnightMs() {
+function get2027TargetMidnightMs() {
   return state.targetUtcBaseMs - state.tzOffsetMinutes * 60_000;
+}
+
+function getActiveTargetUtcBaseMs() {
+  return state.countdownTo2028 ? TARGET_2028_UTC_MS : state.targetUtcBaseMs;
+}
+
+function getTargetMidnightMs() {
+  return getActiveTargetUtcBaseMs() - state.tzOffsetMinutes * 60_000;
+}
+
+function hasReal2027Arrived() {
+  return getRealServerNowMs() >= get2027TargetMidnightMs();
+}
+
+function readStored2028Mode() {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(MODE_2028_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeStored2028Mode(enabled) {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    if (enabled) {
+      localStorage.setItem(MODE_2028_STORAGE_KEY, '1');
+    } else {
+      localStorage.removeItem(MODE_2028_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage quota/privacy restrictions
+  }
+}
+
+function readStoredTimezone() {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage.getItem(TZ_STORAGE_KEY) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredTimezone(tzKey) {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    if (tzKey) {
+      localStorage.setItem(TZ_STORAGE_KEY, String(tzKey));
+    } else {
+      localStorage.removeItem(TZ_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage quota/privacy restrictions
+  }
 }
 
 function getSyncedServerNowMs() {
@@ -277,8 +375,39 @@ function updateTargetSubtitle() {
   const tzTag = getSelectedTzShortLabel();
   const offsetTag = formatUtcOffset(state.tzOffsetMinutes);
   const displayZone = tzTag === offsetTag ? tzTag : `${tzTag} (${offsetTag})`;
-  targetSubtitleEl.textContent = `2027 ${displayZone} · HOLD SKY FOR MEGA FIREWORKS · CLICK TOWN!`;
+  const badgeText = tzTag === offsetTag ? tzTag : `${tzTag} · ${offsetTag}`;
+  const targetYear = state.countdownTo2028 ? '2028' : '2027';
+  targetSubtitleEl.textContent = `${targetYear} ${displayZone} · SWIPE CITIES · HOLD SKY FOR MEGA!`;
   clockTzTagEl.textContent = tzTag;
+  if (countdownTzTextEl) {
+    countdownTzTextEl.textContent = badgeText;
+  }
+  if (btnCountdownTzEl) {
+    btnCountdownTzEl.setAttribute('aria-label', `Change timezone (currently ${displayZone})`);
+  }
+}
+
+function updateCountdownYearUI() {
+  const is2028 = state.countdownTo2028;
+  if (yearOldEl) yearOldEl.textContent = is2028 ? '2027' : '2026';
+  if (yearNewEl) yearNewEl.textContent = is2028 ? '2028' : '2027';
+  if (countdownCanvasEl) {
+    countdownCanvasEl.setAttribute(
+      'aria-label',
+      `8-bit pixel countdown timer to ${is2028 ? '2028' : '2027'}`
+    );
+  }
+  if (btnBack2027JokesEl) {
+    btnBack2027JokesEl.hidden = !is2028;
+  }
+  if (!state.isCelebrating) {
+    document.title = is2028
+      ? '2027 → 2028 | 8-Bit New Year Countdown'
+      : '2026 → 2027 | 8-Bit New Year Countdown';
+  }
+  state.lastSrMinute = null;
+  state.lastMiniSecond = null;
+  updateTargetSubtitle();
 }
 
 function updateTestButtonUI() {
@@ -330,6 +459,9 @@ function setMenuOpen(open, { restoreFocus = false } = {}) {
   hudMenuEl.hidden = !state.menuOpen;
   btnMenuEl.setAttribute('aria-expanded', String(state.menuOpen));
   btnMenuEl.classList.toggle('is-open', state.menuOpen);
+  if (btnCountdownTzEl) {
+    btnCountdownTzEl.setAttribute('aria-expanded', String(state.menuOpen));
+  }
   if (state.menuOpen && state.musicPopoverOpen) {
     setMusicPopoverOpen(false);
   }
@@ -1269,7 +1401,7 @@ function setFireworksMode(mode) {
   }
 }
 
-function enterCelebration() {
+function enterCelebration({ skipIntro = false } = {}) {
   if (state.isCelebrating) return;
   state.isCelebrating = true;
   state.jokesStarted = false;
@@ -1285,16 +1417,34 @@ function enterCelebration() {
   countdownStageEl.hidden = true;
   celebrationStageEl.hidden = false;
 
-  jokePanelEl.classList.remove('is-pop-in');
-  jokePanelEl.classList.add('is-pre-vibe');
-
   updateSyncBadge();
   setFireworksMode('celebration');
   fireworks.setCountdownInfo({ remainingMs: 0, isCelebration: true });
+
+  characterStage.resize();
+  if (skipIntro) {
+    // Jump directly back into the flipped 2027 celebration & jokes screen
+    if (typeof characterStage.skipToVibe === 'function') {
+      characterStage.skipToVibe();
+    } else {
+      characterStage.start();
+      characterStage.startSequence();
+    }
+    audio.playTownCheer();
+    revealAndStartJokes();
+    requestAnimationFrame(() => {
+      characterStage.resize();
+    });
+    announce('Back to the 2027 New Year jokes and celebration!');
+    return;
+  }
+
+  jokePanelEl.classList.remove('is-pop-in');
+  jokePanelEl.classList.add('is-pre-vibe');
+
   fireworks.launchSalvo(8);
   audio.playMidnightFanfare();
 
-  characterStage.resize();
   characterStage.start();
   characterStage.startSequence();
 
@@ -1330,7 +1480,6 @@ function exitCelebration() {
   state.countdownAutoMinimized = false;
   countdownMiniPillEl.hidden = true;
   document.body.classList.remove('is-celebrating', 'is-countdown-minimized');
-  document.title = '2026 → 2027 | 8-Bit New Year Countdown';
 
   celebrationStageEl.hidden = true;
   countdownStageEl.hidden = false;
@@ -1338,6 +1487,7 @@ function exitCelebration() {
   jokePanelEl.classList.remove('is-pop-in');
   jokePanelEl.classList.add('is-pre-vibe');
 
+  updateCountdownYearUI();
   updateSyncBadge();
   setFireworksMode('ambient');
   fireworks.setCountdownInfo({
@@ -1351,8 +1501,52 @@ function exitCelebration() {
   });
 }
 
+function startCountdownTo2028() {
+  state.countdownTo2028 = true;
+  // Switch to real live time so the 2028 countdown ticks accurately toward Jan 1, 2028
+  state.previewMode = false;
+  state.lastWholeSecond = null;
+  if (hasReal2027Arrived()) {
+    writeStored2028Mode(true);
+  }
+  updateTestButtonUI();
+
+  if (state.isCelebrating) {
+    exitCelebration();
+  } else {
+    updateCountdownYearUI();
+    setFireworksMode('ambient');
+    fireworks.setCountdownInfo({
+      remainingMs: Math.max(0, getTargetMidnightMs() - getSyncedServerNowMs()),
+      isCelebration: false,
+    });
+    countdownRenderer.resize();
+  }
+
+  audio.playTownBell();
+  announce('Countdown to 2028 started! Use Back to 2027 Jokes anytime to return.');
+}
+
+function returnTo2027Jokes() {
+  state.countdownTo2028 = false;
+  writeStored2028Mode(false);
+  // If real 2027 hasn't hit yet (e.g., opened via ?celebrate=1 or preview), keep virtual clock at 2027 midnight
+  if (!hasReal2027Arrived()) {
+    state.previewMode = true;
+    state.previewStartVirtualMs = get2027TargetMidnightMs();
+    state.previewPerfStart = performance.now();
+  }
+  updateTestButtonUI();
+  updateCountdownYearUI();
+  enterCelebration({ skipIntro: true });
+}
+
 // Preview / Demo Mode Controls
 function startPreviewCountdown(secondsRemaining = 5) {
+  state.countdownTo2028 = false;
+  writeStored2028Mode(false);
+  updateCountdownYearUI();
+
   const targetMs = getTargetMidnightMs();
   const clamped = Math.max(0, Number(secondsRemaining) || 0);
 
@@ -1375,7 +1569,10 @@ function startPreviewCountdown(secondsRemaining = 5) {
 
 function stopPreviewMode() {
   state.previewMode = false;
+  state.countdownTo2028 = false;
+  writeStored2028Mode(false);
   state.lastWholeSecond = null;
+  updateCountdownYearUI();
   updateTestButtonUI();
 
   const remainingMs = getTargetMidnightMs() - getSyncedServerNowMs();
@@ -1434,18 +1631,23 @@ function syncRetentionState(snapshot = store.getState(), { force = false } = {})
   }
 }
 
-function applyTimezone(tzKey) {
+function applyTimezone(tzKey, { persist = true } = {}) {
   const key = String(tzKey);
   const previousRemaining = getTargetMidnightMs() - getSyncedServerNowMs();
+  const hasOption =
+    !tzSelectEl || Array.from(tzSelectEl.options).some((opt) => opt.value === key);
+  if (!hasOption) return;
+
   state.tzKey = key;
   state.tzOffsetMinutes =
     key === 'local' ? getLocalOffsetMinutes() : Number(key) || 0;
 
   if (tzSelectEl && tzSelectEl.value !== key) {
-    const hasOption = Array.from(tzSelectEl.options).some((opt) => opt.value === key);
-    if (hasOption) {
-      tzSelectEl.value = key;
-    }
+    tzSelectEl.value = key;
+  }
+
+  if (persist) {
+    writeStoredTimezone(key);
   }
 
   if (state.previewMode) {
@@ -1688,10 +1890,11 @@ function tick() {
 
     checkCountdownAudioAndCelebration(nowMs, remainingMs);
 
+    const targetYear = state.countdownTo2028 ? '2028' : '2027';
     const currentMin = Math.floor(totalSecFloor / 60);
     if (currentMin !== state.lastSrMinute) {
       state.lastSrMinute = currentMin;
-      countdownSrTextEl.textContent = `${days} days, ${hours} hours, ${minutes} minutes remaining until 2027.`;
+      countdownSrTextEl.textContent = `${days} days, ${hours} hours, ${minutes} minutes remaining until ${targetYear}.`;
     }
 
     if (!state.countdownMinimized) {
@@ -1703,7 +1906,7 @@ function tick() {
         ms,
         isFinalTen,
         isCelebration: false,
-        yearLabel: '2027',
+        yearLabel: targetYear,
         timeMs: nowMs,
       });
     }
@@ -1713,7 +1916,7 @@ function tick() {
 }
 
 const INTERACTIVE_UI_SELECTOR =
-  'button, select, input, a, label, #hud-menu, #btn-menu, #music-hud, #music-popover, #btn-live-return, .hud-right, .hud-left, .sub-hud-stack, #sky-compass, #countdown-mini-pill, .rpg-box, .arcade-controls, .arcade-hub-backdrop, .arcade-hub-dialog, .retention-hud-strip, .stars-pill, .live-pill, .btn-arcade-hub, .retention-toast';
+  'button, select, input, a, label, #hud-menu, #btn-menu, #btn-countdown-tz, #music-hud, #music-popover, #btn-live-return, #btn-back-2027-jokes, .hud-right, .hud-left, .sub-hud-stack, #sky-compass, #countdown-mini-pill, .rpg-box, .arcade-controls, .arcade-hub-backdrop, .arcade-hub-dialog, .retention-hud-strip, .stars-pill, .live-pill, .btn-arcade-hub, .retention-toast';
 
 function hitInteractiveUI(e) {
   return Boolean(e.target && typeof e.target.closest === 'function' && e.target.closest(INTERACTIVE_UI_SELECTOR));
@@ -1762,7 +1965,9 @@ window.addEventListener('pointerdown', (e) => {
 
   if (state.menuOpen) {
     const inMenu = Boolean(
-      e.target && typeof e.target.closest === 'function' && e.target.closest('#hud-menu, #btn-menu')
+      e.target &&
+        typeof e.target.closest === 'function' &&
+        e.target.closest('#hud-menu, #btn-menu, #btn-countdown-tz')
     );
     if (!inMenu) {
       closeMenu();
@@ -2364,6 +2569,17 @@ btnMenuEl.addEventListener('click', () => {
   toggleMenu();
 });
 
+if (btnCountdownTzEl) {
+  btnCountdownTzEl.addEventListener('click', () => {
+    ensureAudioUnlocked();
+    const opening = !state.menuOpen;
+    setMenuOpen(opening);
+    if (opening && tzSelectEl) {
+      tzSelectEl.focus({ preventScroll: true });
+    }
+  });
+}
+
 btnLiveReturnEl.addEventListener('click', () => {
   ensureAudioUnlocked();
   stopPreviewMode();
@@ -2448,6 +2664,20 @@ btnAutoplayEl.addEventListener('click', () => {
   updateAutoPlayUI(nextAuto);
 });
 
+if (btnStart2028El) {
+  btnStart2028El.addEventListener('click', () => {
+    ensureAudioUnlocked();
+    startCountdownTo2028();
+  });
+}
+
+if (btnBack2027JokesEl) {
+  btnBack2027JokesEl.addEventListener('click', () => {
+    ensureAudioUnlocked();
+    returnTo2027Jokes();
+  });
+}
+
 // Responsive Canvas Resizing
 let resizeRaf = null;
 function handleResize() {
@@ -2478,6 +2708,10 @@ window.addEventListener('orientationchange', handleResize);
 // Bootstrap Application
 function init() {
   initLocalOptionLabel();
+  const savedTz = readStoredTimezone();
+  if (savedTz !== null) {
+    applyTimezone(savedTz, { persist: false });
+  }
   updateTargetSubtitle();
   renderMusicTrackList();
   if (music) {
@@ -2521,6 +2755,9 @@ function init() {
     if (Number.isFinite(parsed) && parsed >= 0) {
       startPreviewCountdown(Math.min(60, parsed));
     }
+  } else if (hasReal2027Arrived() && readStored2028Mode()) {
+    state.countdownTo2028 = true;
+    updateCountdownYearUI();
   }
 
   if (wantsSky) {
