@@ -800,35 +800,27 @@ export class ChiptunePlayer {
     this._autoCycle = true;
 
     this._timerId = null;
+    this._usingWorkerTimer = false;
     this._data = null;
     this._nextBeat = 0;
     this._nextNoteTime = 0;
     this._loopCount = 0;
     this._activeNodes = [];
-    this._pausedByVisibility = false;
 
     this._onVisibilityChange = () => {
-      if (typeof document === 'undefined') return;
-      if (document.hidden) {
-        if (this._playing && this._timerId !== null) {
-          this._pausedByVisibility = true;
-          clearInterval(this._timerId);
-          this._timerId = null;
-          this._stopActiveNodes();
-        }
-      } else if (this._pausedByVisibility) {
-        this._pausedByVisibility = false;
-        if (this._playing) {
-          if (this._audio && typeof this._audio.unlock === 'function') {
+      if (typeof document === 'undefined' || document.hidden) return;
+      if (this._playing && !this._userPaused && this._audio) {
+        const ctx = this._audio.getContext();
+        if (!ctx || ctx.state !== 'running') {
+          if (typeof this._audio.unlock === 'function') {
             this._audio.unlock({ fromGesture: false });
           }
-          const ctx = this._audio && this._audio.getContext();
-          if (ctx) {
-            this._nextNoteTime = ctx.currentTime + 0.05;
-          }
+        } else if (this._timerId === null) {
           this._startScheduler();
-          this._emitChange();
+        } else {
+          this._scheduleTick();
         }
+        this._emitChange();
       }
     };
 
@@ -909,6 +901,22 @@ export class ChiptunePlayer {
     }
   }
 
+  _syncMediaMetadata() {
+    if (!this._audio || typeof this._audio.setMediaMetadata !== 'function') return;
+    const track = this._tracks[this._trackIndex];
+    if (!track) return;
+    this._audio.setMediaMetadata({
+      title: track.title,
+      artist: '8-Bit Jukebox',
+      album: '2026 → 2027 New Year Countdown',
+    });
+  }
+
+  _syncMediaPlaybackState(state) {
+    if (!this._audio || typeof this._audio.setMediaPlaybackState !== 'function') return;
+    this._audio.setMediaPlaybackState(state);
+  }
+
   _loadTrackData(index) {
     const wrapped = ((index % this._tracks.length) + this._tracks.length) % this._tracks.length;
     this._trackIndex = wrapped;
@@ -929,6 +937,7 @@ export class ChiptunePlayer {
     };
     this._nextBeat = 0;
     this._loopCount = 0;
+    this._syncMediaMetadata();
   }
 
   _stopActiveNodes() {
@@ -974,7 +983,10 @@ export class ChiptunePlayer {
     if (ctx && ctx.state === 'running') {
       if (!this._data) {
         this._loadTrackData(this._trackIndex);
+      } else {
+        this._syncMediaMetadata();
       }
+      this._syncMediaPlaybackState('playing');
       this._nextNoteTime = ctx.currentTime + 0.04;
       if (this._timerId === null) {
         this._startScheduler();
@@ -992,14 +1004,18 @@ export class ChiptunePlayer {
     if (!ctx) return false;
 
     this._userPaused = false;
-    this._pausedByVisibility = false;
 
     if (!this._data) {
       this._loadTrackData(this._trackIndex);
+    } else {
+      this._syncMediaMetadata();
     }
 
     this._playing = true;
     this._nextNoteTime = ctx.currentTime + 0.05;
+    if (fromGesture || ctx.state === 'running') {
+      this._syncMediaPlaybackState('playing');
+    }
     if (ctx.state === 'running') {
       this._startScheduler();
     }
@@ -1012,12 +1028,9 @@ export class ChiptunePlayer {
       this._userPaused = true;
     }
     this._playing = false;
-    this._pausedByVisibility = false;
-    if (this._timerId !== null) {
-      clearInterval(this._timerId);
-      this._timerId = null;
-    }
+    this._clearScheduler();
     this._stopActiveNodes();
+    this._syncMediaPlaybackState(byUser ? 'paused' : 'none');
     this._emitChange();
   }
 
@@ -1056,8 +1069,8 @@ export class ChiptunePlayer {
       const activeCtx = this._audio && this._audio.getContext();
       if (activeCtx) {
         this._playing = true;
-        this._pausedByVisibility = false;
         this._nextNoteTime = activeCtx.currentTime + 0.06;
+        this._syncMediaPlaybackState('playing');
         this._startScheduler();
       }
     } else if (this._playing && ctx) {
@@ -1074,11 +1087,26 @@ export class ChiptunePlayer {
     return updated;
   }
 
-  _startScheduler() {
-    if (this._timerId !== null) {
+  _clearScheduler() {
+    if (this._timerId === null) return;
+    if (this._usingWorkerTimer && this._audio && typeof this._audio.clearBackgroundInterval === 'function') {
+      this._audio.clearBackgroundInterval(this._timerId);
+    } else {
       clearInterval(this._timerId);
     }
-    this._timerId = setInterval(() => this._scheduleTick(), 35);
+    this._timerId = null;
+    this._usingWorkerTimer = false;
+  }
+
+  _startScheduler() {
+    this._clearScheduler();
+    if (this._audio && typeof this._audio.createBackgroundInterval === 'function') {
+      this._usingWorkerTimer = true;
+      this._timerId = this._audio.createBackgroundInterval(() => this._scheduleTick(), 100);
+    } else {
+      this._usingWorkerTimer = false;
+      this._timerId = setInterval(() => this._scheduleTick(), 100);
+    }
     this._scheduleTick();
   }
 
@@ -1096,7 +1124,8 @@ export class ChiptunePlayer {
       this._nextNoteTime = now + 0.04;
     }
 
-    const lookaheadEnd = now + 0.18;
+    // 1.8s lookahead prevents gaps even if background timers are clamped to >= 1s
+    const lookaheadEnd = now + 1.8;
     const d = this._data;
     const secPerBeat = 60 / d.bpm;
 

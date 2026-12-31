@@ -158,6 +158,7 @@ const state = {
   // Retention / Arcade state caches
   unlockAllAdvent: false,
   snowballResetTimer: null,
+  bgCountdownTimerId: null,
   lastCountdownText: '',
   lastTrackCount: 7,
   lastSyncedWeather: null,
@@ -183,6 +184,7 @@ const chargeState = {
   previewShown: false,
   maxPlayed: false,
   isPanning: false,
+  isFlatPanning: false,
 };
 
 const snowShovelState = {
@@ -362,6 +364,9 @@ async function syncServerTime() {
       }
       state.hasSynced = true;
       state.syncFailed = false;
+      if (typeof fireworks !== 'undefined' && typeof fireworks.setServerNowMs === 'function') {
+        fireworks.setServerNowMs(getSyncedServerNowMs());
+      }
       updateSyncBadge();
     }
   } catch {
@@ -435,7 +440,21 @@ const fireworks = new FireworksEngine(fireworksCanvas, {
   onLaunch: ({ scale, duration } = {}) => {
     audio.playRocketLaunch(scale, duration);
   },
-  onTownInteract: ({ type } = {}) => {
+  onTownInteract: ({ type, landmark } = {}) => {
+    if (type === 'world_landmark' && landmark) {
+      if (landmark.sfx === 'cheer') {
+        audio.playTownCheer();
+      } else if (landmark.sfx === 'chime') {
+        audio.playAchievementChime();
+      } else {
+        audio.playTownBell();
+      }
+      if (landmark.announceText) {
+        announce(landmark.announceText);
+      }
+      return;
+    }
+
     if (type === 'advent_gift') {
       if (hub) {
         hub.claimNextReadyAdvent();
@@ -736,6 +755,30 @@ audio.setOnStateChange((ctxState) => {
   }
 });
 
+if (typeof audio.setMediaActionHandlers === 'function') {
+  audio.setMediaActionHandlers({
+    onPlay: () => {
+      ensureUnmutedForMusic();
+      music.play({ fromGesture: false });
+      announce(`Playing ${music.getState().track.title}`);
+    },
+    onPause: () => {
+      music.pause({ byUser: true });
+      announce('Music paused');
+    },
+    onPreviousTrack: () => {
+      ensureUnmutedForMusic();
+      const st = music.prev();
+      announce(`Previous song: ${st.track.title}`);
+    },
+    onNextTrack: () => {
+      ensureUnmutedForMusic();
+      const st = music.next();
+      announce(`Next song: ${st.track.title}`);
+    },
+  });
+}
+
 const skyCamera = new SkyCameraController({
   onChange: () => {
     if (skyCamera.isActive()) {
@@ -912,13 +955,14 @@ function cancelChargeState() {
   chargeState.previewShown = false;
   chargeState.maxPlayed = false;
   chargeState.isPanning = false;
+  chargeState.isFlatPanning = false;
 
   fireworks.setChargePreview({ active: false });
   hideChargeHud();
 }
 
 function updateChargeHold() {
-  if (!chargeState.active || chargeState.isPanning) return;
+  if (!chargeState.active || chargeState.isPanning || chargeState.isFlatPanning) return;
 
   const elapsed = performance.now() - chargeState.downPerfMs;
   if (elapsed < CHARGE_SHOW_DELAY_MS) return;
@@ -1065,6 +1109,11 @@ function enterSkyViewUI(sensorMode) {
   state.lastRadarInView = false;
   state.lastSkySensorMode = sensorMode || skyCamera.getSensorMode();
 
+  if (state.lastSkySensorMode === 'drag' && typeof fireworks.getFlatYawDeg === 'function') {
+    const curSky = skyCamera.getState();
+    skyCamera.setAngles(fireworks.getFlatYawDeg(), curSky.pitchDeg, true);
+  }
+
   syncSkyViewToEngine();
   updateSkyCompassUI();
 
@@ -1084,8 +1133,12 @@ function enterSkyViewUI(sensorMode) {
 }
 
 function exitSkyViewUI() {
+  const prevSkyYaw = skyCamera.getState().yawDeg;
   skyCamera.disable();
   fireworks.setSkyView({ enabled: false });
+  if (typeof fireworks.setFlatYawDeg === 'function' && Number.isFinite(prevSkyYaw)) {
+    fireworks.setFlatYawDeg(prevSkyYaw);
+  }
   btnSkyViewEl.setAttribute('aria-pressed', 'false');
   btnSkyViewEl.classList.remove('is-active');
   document.body.classList.remove('is-sky-view');
@@ -1500,6 +1553,55 @@ store.subscribe((snapshot) => {
   syncRetentionState(snapshot);
 });
 
+function checkCountdownAudioAndCelebration(nowMs, remainingMs) {
+  if (remainingMs <= 0) {
+    if (!state.isCelebrating) {
+      enterCelebration();
+    }
+    return true;
+  }
+  if (state.isCelebrating) {
+    return false;
+  }
+  const isFinalTen = remainingMs <= 10_000;
+  const wholeSecCeil = Math.ceil(remainingMs / 1000);
+  if (wholeSecCeil !== state.lastWholeSecond) {
+    state.lastWholeSecond = wholeSecCeil;
+    if (isFinalTen) {
+      audio.playTick(true);
+    } else if (wholeSecCeil <= 60) {
+      audio.playTick(false);
+    }
+  }
+  return false;
+}
+
+function backgroundCountdownTick() {
+  if (typeof document === 'undefined' || !document.hidden) return;
+  const nowMs = getSyncedServerNowMs();
+  const remainingMs = getTargetMidnightMs() - nowMs;
+  checkCountdownAudioAndCelebration(nowMs, remainingMs);
+}
+
+function stopBackgroundCountdownTimer() {
+  if (state.bgCountdownTimerId === null) return;
+  if (typeof audio.clearBackgroundInterval === 'function') {
+    audio.clearBackgroundInterval(state.bgCountdownTimerId);
+  } else {
+    clearInterval(state.bgCountdownTimerId);
+  }
+  state.bgCountdownTimerId = null;
+}
+
+function startBackgroundCountdownTimer() {
+  if (state.bgCountdownTimerId !== null) return;
+  if (typeof audio.createBackgroundInterval === 'function') {
+    state.bgCountdownTimerId = audio.createBackgroundInterval(backgroundCountdownTick, 250);
+  } else {
+    state.bgCountdownTimerId = setInterval(backgroundCountdownTick, 250);
+  }
+}
+
 // Main Frame Loop
 function tick() {
   const perfNow = performance.now();
@@ -1529,6 +1631,9 @@ function tick() {
     const formatted = formatClockHMS(nowMs, state.tzOffsetMinutes);
     serverClockEl.textContent = formatted.text;
     serverClockEl.setAttribute('datetime', formatted.iso);
+    if (typeof fireworks.setServerNowMs === 'function') {
+      fireworks.setServerNowMs(nowMs);
+    }
     fireworks.setCountdownInfo({
       remainingMs: Math.max(0, remainingMs),
       isCelebration: state.isCelebrating,
@@ -1540,9 +1645,7 @@ function tick() {
   }
 
   if (remainingMs <= 0) {
-    if (!state.isCelebrating) {
-      enterCelebration();
-    }
+    checkCountdownAudioAndCelebration(nowMs, remainingMs);
   } else {
     if (state.isCelebrating) {
       exitCelebration();
@@ -1558,7 +1661,6 @@ function tick() {
     }
 
     const totalSecFloor = Math.floor(remainingMs / 1000);
-    const wholeSecCeil = Math.ceil(remainingMs / 1000);
 
     const days = Math.floor(totalSecFloor / 86400);
     const hours = Math.floor((totalSecFloor % 86400) / 3600);
@@ -1577,14 +1679,7 @@ function tick() {
       miniCountdownTextEl.textContent = cdText;
     }
 
-    if (wholeSecCeil !== state.lastWholeSecond) {
-      state.lastWholeSecond = wholeSecCeil;
-      if (isFinalTen) {
-        audio.playTick(true);
-      } else if (wholeSecCeil <= 60) {
-        audio.playTick(false);
-      }
-    }
+    checkCountdownAudioAndCelebration(nowMs, remainingMs);
 
     const currentMin = Math.floor(totalSecFloor / 60);
     if (currentMin !== state.lastSrMinute) {
@@ -1622,7 +1717,11 @@ function setSantaHover(isHovering) {
 }
 
 function setTownHover(isHovering) {
-  document.body.classList.toggle('town-hover', Boolean(isHovering));
+  const active = Boolean(isHovering);
+  document.body.classList.toggle('town-hover', active);
+  if (!active && typeof fireworks.clearTownHover === 'function') {
+    fireworks.clearTownHover();
+  }
 }
 
 function cancelSnowShovelState() {
@@ -1741,6 +1840,7 @@ window.addEventListener('pointerdown', (e) => {
   chargeState.previewShown = false;
   chargeState.maxPlayed = false;
   chargeState.isPanning = false;
+  chargeState.isFlatPanning = false;
 });
 
 window.addEventListener('pointermove', (e) => {
@@ -1771,6 +1871,9 @@ window.addEventListener('pointermove', (e) => {
       !overSanta &&
       !overLantern &&
       fireworks.hitTestTownProp(e.clientX, e.clientY);
+    if (!overTown && typeof fireworks.clearTownHover === 'function') {
+      fireworks.clearTownHover();
+    }
     let overSnow = false;
     if (
       !blocked &&
@@ -1801,11 +1904,19 @@ window.addEventListener('pointermove', (e) => {
 
   const skyState = skyCamera.getState();
   const canDragPan = skyState.active && skyState.sensorMode === 'drag';
+  const canFlatPan = !skyState.active;
 
   if (chargeState.isPanning) {
     skyCamera.panByPixels(dx, dy, window.innerWidth, window.innerHeight);
     syncSkyViewToEngine();
     updateSkyCompassUI();
+    return;
+  }
+
+  if (chargeState.isFlatPanning) {
+    if (typeof fireworks.panFlatByPixels === 'function') {
+      fireworks.panFlatByPixels(dx);
+    }
     return;
   }
 
@@ -1822,6 +1933,18 @@ window.addEventListener('pointermove', (e) => {
       );
       syncSkyViewToEngine();
       updateSkyCompassUI();
+      return;
+    }
+  } else if (canFlatPan && !chargeState.previewShown) {
+    const startDx = e.clientX - chargeState.startX;
+    const startDy = e.clientY - chargeState.startY;
+    if (Math.abs(startDx) > PAN_THRESHOLD_PX && Math.abs(startDx) >= Math.abs(startDy) * 0.9) {
+      chargeState.isFlatPanning = true;
+      fireworks.setChargePreview({ active: false });
+      hideChargeHud();
+      if (typeof fireworks.panFlatByPixels === 'function') {
+        fireworks.panFlatByPixels(startDx);
+      }
       return;
     }
   }
@@ -1846,11 +1969,22 @@ window.addEventListener('pointerup', (e) => {
   if (!chargeState.active || e.pointerId !== chargeState.pointerId) return;
 
   if (hub && hub.isOpen()) {
+    if (chargeState.isFlatPanning && typeof fireworks.releaseFlatPan === 'function') {
+      fireworks.releaseFlatPan();
+    }
     cancelChargeState();
     return;
   }
 
   if (chargeState.isPanning) {
+    cancelChargeState();
+    return;
+  }
+
+  if (chargeState.isFlatPanning) {
+    if (typeof fireworks.releaseFlatPan === 'function') {
+      fireworks.releaseFlatPan();
+    }
     cancelChargeState();
     return;
   }
@@ -1892,6 +2026,9 @@ window.addEventListener('pointercancel', (e) => {
     return;
   }
   if (!chargeState.active || e.pointerId !== chargeState.pointerId) return;
+  if (chargeState.isFlatPanning && typeof fireworks.releaseFlatPan === 'function') {
+    fireworks.releaseFlatPan();
+  }
   cancelChargeState();
 });
 
@@ -1921,6 +2058,9 @@ window.addEventListener('blur', () => {
   setSantaHover(false);
   setTownHover(false);
   if (chargeState.active) {
+    if (chargeState.isFlatPanning && typeof fireworks.releaseFlatPan === 'function') {
+      fireworks.releaseFlatPan();
+    }
     cancelChargeState();
   }
   if (snowShovelState.active) {
@@ -1933,11 +2073,17 @@ document.addEventListener('visibilitychange', () => {
     setSantaHover(false);
     setTownHover(false);
     if (chargeState.active) {
+      if (chargeState.isFlatPanning && typeof fireworks.releaseFlatPan === 'function') {
+        fireworks.releaseFlatPan();
+      }
       cancelChargeState();
     }
     if (snowShovelState.active) {
       cancelSnowShovelState();
     }
+    startBackgroundCountdownTimer();
+  } else {
+    stopBackgroundCountdownTimer();
   }
 });
 
@@ -2076,6 +2222,23 @@ window.addEventListener('keydown', (e) => {
       skyCamera.setAngles(sky.yawDeg, sky.pitchDeg - 8);
       syncSkyViewToEngine();
       updateSkyCompassUI();
+      return;
+    }
+  }
+
+  if (!skyCamera.isActive() && !isFormControl && !(state.isCelebrating && state.jokesStarted)) {
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      if (typeof fireworks.panFlatByDegrees === 'function') {
+        fireworks.panFlatByDegrees(-14);
+      }
+      return;
+    }
+    if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      if (typeof fireworks.panFlatByDegrees === 'function') {
+        fireworks.panFlatByDegrees(14);
+      }
       return;
     }
   }
@@ -2296,9 +2459,15 @@ function init() {
   updateTestButtonUI();
 
   fireworks.resize();
+  if (typeof fireworks.setServerNowMs === 'function') {
+    fireworks.setServerNowMs(getSyncedServerNowMs());
+  }
   syncRetentionState(store.getState(), { force: true });
   fireworks.setWishLanterns(globalSky.getState().lanterns);
   fireworks.start();
+  if (typeof document !== 'undefined' && document.hidden) {
+    startBackgroundCountdownTimer();
+  }
   if (typeof skyCamera.setViewport === 'function') {
     skyCamera.setViewport(window.innerWidth, window.innerHeight);
   }
