@@ -288,7 +288,7 @@ const MICRO_FONT = {
 };
 
 const SKY_DEG_PER_PX = 0.078;
-const MOON_SKY = { azDeg: 35, elDeg: 36 };
+const MOON_SKY = { azDeg: 345, elDeg: 46 };
 
 // Pixel constellations: Big Dipper (North), "6" (West), "7" (East)
 const CONSTELLATIONS = [
@@ -487,6 +487,9 @@ export class FireworksEngine {
     // Plaza upgrade props
     this._townUpgrades = { cocoaStand: false, iceRink: false, pixelTrain: false };
     this._trainX = -320;
+    this._trainAzDeg = 338;
+    this._plazaSteam360 = [];
+    this._nextSanta360At = rand(6, 12);
     this._trainSteamTimer = 0;
     this._trainBoostUntil = -1;
     this._cocoaSteamTimer = 0;
@@ -1118,12 +1121,8 @@ export class FireworksEngine {
 
     const scoopedUnits = clamp(scoopedRaw * 1.15, 0.8, 3.2);
 
-    // Flying crisp pixel snow spray particles
-    if (this._skyView.enabled) {
-      this._spawnSnowSpray(lx, sprayY, 7, true, { az: skyAz, el: 1.8 });
-    } else {
-      this._spawnSnowSpray(lx, sprayY, 7, false, null);
-    }
+    // Flying crisp pixel snow spray particles anchored in world space
+    this._spawnSnowSpray(lx, sprayY, 7, true, { az: skyAz, el: 1.8 });
 
     // Throttled onSnowScoop callback (immediate on first scoop, then every ~130ms while dragging)
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -1467,31 +1466,19 @@ export class FireworksEngine {
 
   _findWishLanternAt(lx, ly) {
     const halfBox = 24; // >= 48x48px touch hitbox
-    if (this._skyView.enabled) {
-      const sv = this._skyView;
-      const t = this._elapsed;
-      const swayMult = this._reducedMotion ? 0.25 : 1;
-      for (let i = this._skyLanterns360.length - 1; i >= 0; i--) {
-        const ln = this._skyLanterns360[i];
-        if (!ln.wishData) continue;
-        const az = normalizeYaw(ln.azDeg + Math.sin(t * ln.swayFreq + ln.phase) * ln.swayAmp * swayMult);
-        const p = this._projectSky(az, ln.elDeg);
-        if (Math.abs(p.dAz) > sv.fovXDeg * 0.58 || Math.abs(p.relEl) > sv.fovYDeg * 0.58) continue;
-        const cx = p.sx + ln.size * PX * 0.5;
-        const cy = p.sy + (ln.size + 1) * PX * 0.5;
-        if (lx >= cx - halfBox && lx <= cx + halfBox && ly >= cy - halfBox && ly <= cy + halfBox) {
-          return { isSky3D: true, ref: ln, cx, cy, az, el: ln.elDeg };
-        }
-      }
-      return null;
-    }
-
-    for (let i = this._wishLanternsFlat.length - 1; i >= 0; i--) {
-      const ln = this._wishLanternsFlat[i];
-      const cx = ln.renderX + PX * 1.5;
-      const cy = ln.renderY + PX * 2;
+    const sv = this._getActiveHorizonView();
+    const t = this._elapsed;
+    const swayMult = this._reducedMotion ? 0.25 : 1;
+    for (let i = this._skyLanterns360.length - 1; i >= 0; i--) {
+      const ln = this._skyLanterns360[i];
+      if (!ln.wishData) continue;
+      const az = normalizeYaw(ln.azDeg + Math.sin(t * ln.swayFreq + ln.phase) * ln.swayAmp * swayMult);
+      const p = this._projectSky(az, ln.elDeg);
+      if (Math.abs(p.dAz) > sv.fovXDeg * 0.58 || Math.abs(p.relEl) > sv.fovYDeg * 0.58) continue;
+      const cx = p.sx + ln.size * PX * 0.5;
+      const cy = p.sy + (ln.size + 1) * PX * 0.5;
       if (lx >= cx - halfBox && lx <= cx + halfBox && ly >= cy - halfBox && ly <= cy + halfBox) {
-        return { isSky3D: false, ref: ln, cx, cy };
+        return { isSky3D: true, ref: ln, cx, cy, az, el: ln.elDeg };
       }
     }
     return null;
@@ -1614,7 +1601,7 @@ export class FireworksEngine {
     const halfH = Math.max(24, PX * 7);
     for (let i = this._fallingGifts.length - 1; i >= 0; i--) {
       const g = this._fallingGifts[i];
-      if (Boolean(g.isSky3D) !== this._skyView.enabled) continue;
+      if (!g.isSky3D) continue;
       if (
         lx >= g.renderX - halfW &&
         lx <= g.renderX + halfW &&
@@ -1642,19 +1629,16 @@ export class FireworksEngine {
     const { index, gift } = hit;
     this._fallingGifts.splice(index, 1);
 
-    // Colorful confetti celebration burst + crisp floating popup
-    if (gift.isSky3D) {
-      this._spawnTownBurst360(gift.az, gift.el, HOLIDAY_LIGHT_COLORS, 20);
-    } else {
-      this._spawnTownBurst(gift.renderX, gift.renderY, HOLIDAY_LIGHT_COLORS, 20);
-    }
+    // Colorful confetti celebration burst + crisp floating popup (world-anchored)
+    this._spawnTownBurst360(gift.az, gift.el, HOLIDAY_LIGHT_COLORS, 20);
     for (let i = 0; i < (this._reducedMotion ? 5 : 10); i++) {
       const pal = pick(PALETTE);
       this._confetti.push({
-        x: gift.renderX + rand(-PX * 4, PX * 4),
-        y: gift.renderY + rand(-PX * 4, PX * 2),
-        vy: rand(35, 85),
-        swayAmp: rand(12, 24),
+        azDeg: normalizeYaw(gift.az + rand(-3, 3)),
+        elDeg: gift.el + rand(-1.5, 2.5),
+        vAz: rand(-2, 2),
+        vEl: rand(-12, -5.5),
+        swayAzAmp: rand(1.1, 2.6),
         swayFreq: rand(2.5, 4.5),
         phase: rand(0, Math.PI * 2),
         color: pal.main,
@@ -1662,7 +1646,7 @@ export class FireworksEngine {
         age: 0,
       });
     }
-    this._spawnTownPopup('CAUGHT! +15★', gift.renderX, gift.renderY - PX * 4, '#ffe600');
+    this._spawnTownPopup360('CAUGHT! +15★', gift.az, gift.el + 3, '#ffe600');
 
     if (this._onGiftCatch) {
       try {
@@ -1683,17 +1667,9 @@ export class FireworksEngine {
     // Keep remote visitor fireworks gentle & distant (0.78..1.05) with zero SFX
     const remoteScale = 0.78 + ((rawScale - 1) / (MAX_SCALE - 1)) * (1.05 - 0.78);
 
-    if (this._skyView.enabled) {
-      const sv = this._skyView;
-      const targetAz = normalizeYaw(sv.yawDeg + (safeXNorm - 0.5) * sv.fovXDeg * 0.92);
-      const targetEl = clamp(sv.pitchDeg + (0.45 - safeYNorm) * sv.fovYDeg * 0.85, 14, 72);
-      this._spawnSkyRocket(targetAz, targetEl, safePattern, false, remoteScale, { isRemote: true });
-    } else {
-      const tx = clamp(safeXNorm * this._width, PX * 8, Math.max(PX * 10, this._width - PX * 8));
-      const maxY = Math.max(PX * 14, this._skylineTopPx - PX * 6);
-      const ty = clamp(safeYNorm * this._height, PX * 10, maxY);
-      this._spawnRocket(tx, ty, safePattern, false, remoteScale, null, { isRemote: true });
-    }
+    const u = this._unprojectScreen(safeXNorm * this._width, safeYNorm * this._height);
+    const targetEl = clamp(u.elDeg, 14, 72);
+    this._spawnSkyRocket(u.azDeg, targetEl, safePattern, false, remoteScale, { isRemote: true });
   }
 
   setMusicPlaying(playing) {
@@ -1792,9 +1768,7 @@ export class FireworksEngine {
         trail: false,
       });
     }
-    if (this._skyView.enabled) {
-      this._pinParticlesToSky(pStartIdx, azDeg, elDeg);
-    }
+    this._pinParticlesToSky(pStartIdx, azDeg, elDeg);
   }
 
   clearTownHover() {
@@ -1975,16 +1949,26 @@ export class FireworksEngine {
         }
       }
     }
-    if (!this._skyView.enabled && this._townUpgrades.pixelTrain && ly <= maxPropBottomY) {
-      const trainW = PX * 46;
+    if (this._townUpgrades.pixelTrain && ly <= maxPropBottomY) {
+      const trainStartAz = this._trainAzDeg;
+      const trainSpanDeg = 24;
+      const trainEndAz = normalizeYaw(trainStartAz + trainSpanDeg);
+      const pL = this._projectHorizon(trainStartAz, 0);
+      const pR = this._projectHorizon(trainEndAz, 0);
+      const inHorizSpan =
+        Math.abs(pL.dAz) <= maxAz + trainSpanDeg &&
+        Math.abs(pR.dAz) <= maxAz + trainSpanDeg &&
+        pR.sx > pL.sx;
       const trainH = PX * 9;
       const trainTop = hy - trainH;
       const padY = Math.max(8, (48 - trainH) * 0.5);
-      if (lx >= this._trainX - 8 && lx <= this._trainX + trainW + 8 && ly >= trainTop - padY && ly <= maxPropBottomY) {
+      if (inHorizSpan && lx >= pL.sx - 8 && lx <= pR.sx + 8 && ly >= trainTop - padY && ly <= maxPropBottomY) {
+        const hitAz = this._unprojectHorizonAz(clamp(lx, pL.sx, pR.sx));
         return {
           type: 'pixel_train',
-          cx: clamp(lx, this._trainX + PX * 4, this._trainX + trainW - PX * 4),
-          sx: clamp(lx, this._trainX + PX * 4, this._trainX + trainW - PX * 4),
+          az: hitAz,
+          cx: clamp(lx, pL.sx, pR.sx),
+          sx: clamp(lx, pL.sx, pR.sx),
           y: trainTop,
           hy,
         };
@@ -2050,16 +2034,9 @@ export class FireworksEngine {
   }
 
   _spawnHorizonRocket(azDeg, screenX, targetEl, targetY, pattern = 'random', fast = false, scale = 1, palette = null) {
-    let rocket = null;
-    if (this._skyView.enabled) {
-      rocket = this._spawnSkyRocket(azDeg, clamp(targetEl, 18, 68), pattern, fast, scale);
-    } else {
-      const tx = clamp(screenX, PX * 10, Math.max(PX * 12, this._width - PX * 10));
-      const minY = Math.max(PX * 10, this._height * 0.14);
-      const maxY = Math.max(minY + PX * 4, Math.min(this._height * 0.42, this._skylineTopPx - PX * 10));
-      const ty = clamp(targetY, minY, maxY);
-      rocket = this._spawnRocket(tx, ty, pattern, fast, scale);
-    }
+    void screenX;
+    void targetY;
+    const rocket = this._spawnSkyRocket(azDeg, clamp(targetEl, 18, 68), pattern, fast, scale);
     if (rocket && palette) {
       rocket.palette = palette;
     }
@@ -2117,24 +2094,11 @@ export class FireworksEngine {
       this.triggerWorldWave();
       this._spawnTownPopup360('HELLO 2027!', 135, 18, '#00f5ff');
       this._spawnTownBurst360(135, 10, HOLIDAY_LIGHT_COLORS, 20);
-      if (this._skyView.enabled) {
-        this._scheduledLaunches.push(
-          { fireAt: now, isSky3D: true, az: 125, el: 30, pattern: 'six', fast: true, scale: 1.2 },
-          { fireAt: now + 0.16, isSky3D: true, az: 135, el: 36, pattern: 'starburst', fast: true, scale: 1.35 },
-          { fireAt: now + 0.32, isSky3D: true, az: 145, el: 30, pattern: 'seven', fast: true, scale: 1.2 }
-        );
-      } else {
-        for (let i = -1; i <= 1; i++) {
-          this._scheduledLaunches.push({
-            fireAt: now + (i + 1) * 0.16,
-            tx: clamp(prop.sx + i * PX * 18, PX * 10, Math.max(PX * 12, this._width - PX * 10)),
-            ty: clamp(this._skylineTopPx - PX * (14 + (i === 0 ? 6 : 2)), this._height * 0.12, this._height * 0.38),
-            pattern: i === -1 ? 'six' : i === 1 ? 'seven' : 'starburst',
-            fast: true,
-            scale: i === 0 ? 1.35 : 1.15,
-          });
-        }
-      }
+      this._scheduledLaunches.push(
+        { fireAt: now, isSky3D: true, az: 125, el: 30, pattern: 'six', fast: true, scale: 1.2 },
+        { fireAt: now + 0.16, isSky3D: true, az: 135, el: 36, pattern: 'starburst', fast: true, scale: 1.35 },
+        { fireAt: now + 0.32, isSky3D: true, az: 145, el: 30, pattern: 'seven', fast: true, scale: 1.2 }
+      );
       this._notifyTownInteract('banner');
       return true;
     }
@@ -2202,19 +2166,21 @@ export class FireworksEngine {
 
     if (prop.type === 'pixel_train') {
       this._trainBoostUntil = now + 2.8;
+      const stackAz = normalizeYaw(this._trainAzDeg + 21.5);
       for (let i = 0; i < 8; i++) {
-        this._plazaSteamPuffs.push({
-          x: this._trainX + PX * 42 + rand(-PX, PX * 2),
-          y: prop.y - PX,
-          vx: rand(-24, 10),
-          vy: rand(-52, -26),
+        this._plazaSteam360.push({
+          azDeg: normalizeYaw(stackAz + rand(-1.2, 1.2)),
+          dyPx: -PX * 9,
+          vAz: rand(-1.6, 0.8),
+          vyPx: rand(-52, -26),
           age: 0,
           life: rand(0.9, 1.6),
           color: i % 3 === 0 ? '#ffe600' : '#eef7ff',
         });
       }
-      this._spawnTownPopup('CHOO CHOO!', prop.cx, prop.y - PX * 4, '#ffe600');
-      this._spawnTownBurst(prop.cx, prop.y + PX, ['#ffe600', '#ff2e55', '#ffffff'], 14);
+      const popAz = Number.isFinite(prop.az) ? prop.az : stackAz;
+      this._spawnTownPopup360('CHOO CHOO!', popAz, 12, '#ffe600');
+      this._spawnTownBurst360(popAz, 4, ['#ffe600', '#ff2e55', '#ffffff'], 14);
       this._notifyTownInteract('pixel_train');
       return true;
     }
@@ -2283,15 +2249,9 @@ export class FireworksEngine {
       const pxAbove = Math.max(12, prop.hy - prop.topY);
       const apexEl = clamp((pxAbove / Math.max(1, this._height)) * sv.fovYDeg, 10, 48);
 
-      if (this._skyView.enabled) {
-        this._spawnTownPopup360(def.greeting, slot.azDeg, clamp(apexEl + 4, 16, 54), mainHex);
-        this._spawnTownBurst360(slot.azDeg, clamp(apexEl * 0.88, 8, 46), burstColors, 20);
-        this._spawnTownNotes360(slot.azDeg, clamp(apexEl * 0.72, 6, 40), 3);
-      } else {
-        this._spawnTownPopup(def.greeting, prop.cx, Math.max(PX * 10, prop.topY - PX * 4), mainHex);
-        this._spawnTownBurst(prop.cx, Math.max(PX * 12, prop.topY + PX * 2), burstColors, 20);
-        this._spawnTownNotes(prop.cx, Math.max(PX * 14, prop.topY + PX * 6), 3);
-      }
+      this._spawnTownPopup360(def.greeting, slot.azDeg, clamp(apexEl + 4, 16, 54), mainHex);
+      this._spawnTownBurst360(slot.azDeg, clamp(apexEl * 0.88, 8, 46), burstColors, 20);
+      this._spawnTownNotes360(slot.azDeg, clamp(apexEl * 0.72, 6, 40), 3);
 
       const primaryRocket = this._spawnHorizonRocket(
         slot.azDeg,
@@ -2356,29 +2316,25 @@ export class FireworksEngine {
     }
     const w = Math.max(1, this._width || 1280);
     const h = Math.max(1, this._height || 720);
+    const fovXDeg = getHorizonFovXDeg(w, h);
+    const fovYDeg = getHorizonFovYDeg(w, h);
+    const hy = this._getTownGroundY();
+    const pitchDeg = ((hy - h * 0.5) / h) * fovYDeg;
     return {
       enabled: false,
       yawDeg: this._flatYawDeg,
-      pitchDeg: 0,
-      fovXDeg: getHorizonFovXDeg(w, h),
-      fovYDeg: getHorizonFovYDeg(w, h),
+      pitchDeg,
+      fovXDeg,
+      fovYDeg,
     };
   }
 
-  _projectHorizon(azDeg, elDeg = 0) {
-    const sv = this._getActiveHorizonView();
-    const dAz = shortestDelta(sv.yawDeg, azDeg);
-    const sx = this._width * 0.5 + (dAz / sv.fovXDeg) * this._width;
-    const sy = this._skyView.enabled
-      ? this._height * 0.5 - ((elDeg - sv.pitchDeg) / sv.fovYDeg) * this._height
-      : this._getTownGroundY() - (elDeg / sv.fovYDeg) * this._height;
-    return { sx, sy, dAz, relEl: elDeg - (this._skyView.enabled ? sv.pitchDeg : 0) };
+  _projectHorizon(azDeg, elDeg = 0, parallax = 1) {
+    return this._projectSky(azDeg, elDeg, parallax);
   }
 
   _unprojectHorizonAz(screenX) {
-    const sv = this._getActiveHorizonView();
-    const dAz = ((screenX - this._width * 0.5) / Math.max(1, this._width)) * sv.fovXDeg;
-    return normalizeYaw(sv.yawDeg + dAz);
+    return this._unprojectScreen(screenX, this._height * 0.5).azDeg;
   }
 
   getFlatYawDeg() {
@@ -2405,7 +2361,13 @@ export class FireworksEngine {
     const w = Math.max(1, this._width || 1280);
     const h = Math.max(1, this._height || 720);
     const fovX = getHorizonFovXDeg(w, h);
-    const deltaDeg = -(dx / w) * fovX;
+    const halfFovDeg = Math.max(10, fovX * 0.5);
+    const effHalfDeg = Math.min(halfFovDeg, 54);
+    const alpha = effHalfDeg / halfFovDeg;
+    const deltaDeg =
+      -(Math.atan((dx / (w * 0.5)) * Math.tan((effHalfDeg * Math.PI) / 180)) * 180) /
+      Math.PI /
+      alpha;
     this._flatYawDeg = normalizeYaw(this._flatYawDeg + deltaDeg);
     this._hoveredWorldLandmarkId = null;
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -2506,18 +2468,38 @@ export class FireworksEngine {
     };
   }
 
-  _projectSky(azDeg, elDeg) {
-    const sv = this._skyView;
-    const dAz = shortestDelta(sv.yawDeg, azDeg);
+  _projectSky(azDeg, elDeg, parallax = 1) {
+    const sv = this._getActiveHorizonView();
+    const rawDAz = shortestDelta(sv.yawDeg, azDeg);
+    const dAz = rawDAz * parallax;
+    const halfFovDeg = Math.max(10, sv.fovXDeg * 0.5);
+    // Pure pinhole perspective up to 108° FOV; gently capped perspective half-angle beyond that for crisp ultrawide framing
+    const effHalfDeg = Math.min(halfFovDeg, 54);
+    const alpha = effHalfDeg / halfFovDeg;
+    const scaled = dAz * alpha;
+    let sx;
+    if (Math.abs(scaled) >= 82) {
+      sx = scaled > 0 ? this._width + 9999 : -9999;
+    } else {
+      const nx =
+        Math.tan((scaled * Math.PI) / 180) / Math.tan((effHalfDeg * Math.PI) / 180);
+      sx = this._width * 0.5 + nx * this._width * 0.5;
+    }
     const relEl = elDeg - sv.pitchDeg;
-    const sx = this._width * 0.5 + (dAz / sv.fovXDeg) * this._width;
     const sy = this._height * 0.5 - (relEl / sv.fovYDeg) * this._height;
-    return { sx, sy, dAz, relEl };
+    return { sx, sy, dAz: rawDAz, relEl };
   }
 
   _unprojectScreen(screenX, screenY) {
-    const sv = this._skyView;
-    const dAz = ((screenX - this._width * 0.5) / Math.max(1, this._width)) * sv.fovXDeg;
+    const sv = this._getActiveHorizonView();
+    const halfFovDeg = Math.max(10, sv.fovXDeg * 0.5);
+    const effHalfDeg = Math.min(halfFovDeg, 54);
+    const alpha = effHalfDeg / halfFovDeg;
+    const nx = (screenX - this._width * 0.5) / Math.max(1, this._width * 0.5);
+    const dAz =
+      (Math.atan(nx * Math.tan((effHalfDeg * Math.PI) / 180)) * 180) /
+      Math.PI /
+      alpha;
     const dEl = -((screenY - this._height * 0.5) / Math.max(1, this._height)) * sv.fovYDeg;
     return {
       azDeg: normalizeYaw(sv.yawDeg + dAz),
@@ -2787,6 +2769,22 @@ export class FireworksEngine {
 
   _updateSanta360(dt) {
     const s = this._santa360;
+    if (!s.active && this._elapsed >= this._nextSanta360At) {
+      const sv = this._getActiveHorizonView();
+      const dir = Math.random() < 0.6 ? 'ltr' : 'rtl';
+      s.active = true;
+      s.direction = dir;
+      s.speedDegPerSec = (dir === 'ltr' ? 1 : -1) * rand(8.5, 11.0);
+      s.azDeg = normalizeYaw(sv.yawDeg + (dir === 'ltr' ? -sv.fovXDeg * 0.42 : sv.fovXDeg * 0.42));
+      s.baseElDeg = clamp(sv.pitchDeg + rand(6, 16), 28, 46);
+      s.elDeg = s.baseElDeg;
+      s.age = 0;
+      s.hopTimer = 0;
+      s.dustTimer = 0;
+      s.midGiftDropped = false;
+      s.nextBellAt = rand(3.5, 6.2);
+      this._nextSanta360At = this._elapsed + rand(18, 28);
+    }
     if (s.active) {
       s.age += dt;
       s.azDeg = normalizeYaw(s.azDeg + s.speedDegPerSec * dt);
@@ -2878,47 +2876,31 @@ export class FireworksEngine {
         : Math.random() < 0.5
           ? 'ltr'
           : 'rtl';
-    if (this._skyView.enabled) {
-      const s = this._santa360;
-      s.active = true;
-      s.direction = dir;
-      s.speedDegPerSec = (dir === 'ltr' ? 1 : -1) * rand(9.5, 11.5);
-      s.azDeg = normalizeYaw(this._skyView.yawDeg + (dir === 'ltr' ? -18 : 18));
-      s.baseElDeg = clamp(this._skyView.pitchDeg + 4, 24, 52);
-      s.elDeg = s.baseElDeg;
-      s.age = 0;
-      s.hopTimer = 0;
-      s.dustTimer = 0;
-      s.midGiftDropped = false;
-      s.nextBellAt = rand(2.5, 5.0);
-      this._syncSanta360Projection();
-      return;
-    }
-    this._spawnSanta(dir, true);
+    const sv = this._getActiveHorizonView();
+    const s = this._santa360;
+    s.active = true;
+    s.direction = dir;
+    s.speedDegPerSec = (dir === 'ltr' ? 1 : -1) * rand(9.5, 11.5);
+    s.azDeg = normalizeYaw(sv.yawDeg + (dir === 'ltr' ? -18 : 18));
+    s.baseElDeg = clamp(sv.pitchDeg + 6, 24, 52);
+    s.elDeg = s.baseElDeg;
+    s.age = 0;
+    s.hopTimer = 0;
+    s.dustTimer = 0;
+    s.midGiftDropped = false;
+    s.nextBellAt = rand(2.5, 5.0);
+    this._syncSanta360Projection();
   }
 
   getSantaBounds() {
     if (!this.canvas) return { active: false };
     const rect = this.canvas.getBoundingClientRect();
-    if (this._skyView.enabled) {
-      const s = this._santa360;
-      if (!s.active || !s.inView) return { active: false };
-      return {
-        active: true,
-        x: rect.left + s.screenX,
-        y: rect.top + s.screenY,
-        width: s.width,
-        height: s.height,
-      };
-    }
-    if (!this._santa) {
-      return { active: false };
-    }
-    const s = this._santa;
+    const s = this._santa360;
+    if (!s.active || !s.inView) return { active: false };
     return {
       active: true,
-      x: rect.left + s.x,
-      y: rect.top + s.renderY,
+      x: rect.left + s.screenX,
+      y: rect.top + s.screenY,
       width: s.width,
       height: s.height,
     };
@@ -2931,28 +2913,15 @@ export class FireworksEngine {
     const lx = clientX - rect.left;
     const ly = clientY - rect.top;
 
-    if (this._skyView.enabled) {
-      const s = this._santa360;
-      if (!s.active || !s.inView) return false;
-      const padX = Math.max(18, (48 - s.width) * 0.5);
-      const padY = Math.max(18, (48 - s.height) * 0.5);
-      return (
-        lx >= s.screenX - padX &&
-        lx <= s.screenX + s.width + padX &&
-        ly >= s.screenY - padY &&
-        ly <= s.screenY + s.height + padY
-      );
-    }
-
-    if (!this._santa) return false;
-    const s = this._santa;
+    const s = this._santa360;
+    if (!s.active || !s.inView) return false;
     const padX = Math.max(18, (48 - s.width) * 0.5);
     const padY = Math.max(18, (48 - s.height) * 0.5);
     return (
-      lx >= s.x - padX &&
-      lx <= s.x + s.width + padX &&
-      ly >= s.renderY - padY &&
-      ly <= s.renderY + s.height + padY
+      lx >= s.screenX - padX &&
+      lx <= s.screenX + s.width + padX &&
+      ly >= s.screenY - padY &&
+      ly <= s.screenY + s.height + padY
     );
   }
 
@@ -2960,55 +2929,24 @@ export class FireworksEngine {
     if (!this.hitTestSanta(clientX, clientY)) return false;
     const rect = this.canvas.getBoundingClientRect();
 
-    if (this._skyView.enabled) {
-      const s = this._santa360;
-      s.hopTimer = 0.55;
-      this._syncSanta360Projection();
-      this._emitSanta360SparklesAndNotes(s.azDeg, s.elDeg, true);
-      this._spawnParachuteGifts(null, { az: s.azDeg, el: s.elDeg }, randInt(3, 4));
-      this._santa360Popups.push({
-        text: 'HO HO HO!',
-        az: s.azDeg,
-        el: s.elDeg + 6,
-        age: 0,
-        life: 1.45,
-      });
-      if (this._onSantaBell) {
-        try {
-          this._onSantaBell({
-            source: 'click',
-            x: rect.left + s.screenX + s.width * 0.5,
-            y: rect.top + s.screenY + s.height * 0.4,
-            proximity: 1,
-          });
-        } catch {
-          // Keep animation loop resilient if listener throws
-        }
-      }
-      return true;
-    }
-
-    const s = this._santa;
-    const cx = s.x + s.width * 0.5;
-    const cy = s.renderY + s.height * 0.4;
-
+    const s = this._santa360;
     s.hopTimer = 0.55;
-    this._emitSantaSparklesAndNotes(cx, cy, true);
-    this._spawnParachuteGifts({ x: cx, y: s.renderY + s.height * 0.72 }, null, randInt(3, 4));
-    this._santaPopups.push({
+    this._syncSanta360Projection();
+    this._emitSanta360SparklesAndNotes(s.azDeg, s.elDeg, true);
+    this._spawnParachuteGifts(null, { az: s.azDeg, el: s.elDeg }, randInt(3, 4));
+    this._santa360Popups.push({
       text: 'HO HO HO!',
-      x: cx,
-      y: s.renderY - PX * 4,
+      az: s.azDeg,
+      el: s.elDeg + 6,
       age: 0,
       life: 1.45,
     });
-
     if (this._onSantaBell) {
       try {
         this._onSantaBell({
           source: 'click',
-          x: rect.left + cx,
-          y: rect.top + cy,
+          x: rect.left + s.screenX + s.width * 0.5,
+          y: rect.top + s.screenY + s.height * 0.4,
           proximity: 1,
         });
       } catch {
@@ -3047,41 +2985,18 @@ export class FireworksEngine {
     const safePattern = VALID_PATTERNS.has(pattern) ? pattern : 'random';
     const safeScale = clamp(Number.isFinite(scale) ? scale : 1, 1, MAX_SCALE);
 
-    let rocket;
-    if (this._skyView.enabled) {
-      let targetAz;
-      let targetEl;
-      if (Number.isFinite(clientX) && Number.isFinite(clientY)) {
-        const u = this._unprojectScreen(clientX - rect.left, clientY - rect.top);
-        targetAz = u.azDeg;
-        targetEl = clamp(u.elDeg, 10, 84);
-      } else {
-        targetAz = normalizeYaw(this._skyView.yawDeg + rand(-28, 28));
-        targetEl = clamp(this._skyView.pitchDeg + rand(-6, 18), 16, 72);
-      }
-      rocket = this._spawnSkyRocket(targetAz, targetEl, safePattern, true, safeScale);
+    const sv = this._getActiveHorizonView();
+    let targetAz;
+    let targetEl;
+    if (Number.isFinite(clientX) && Number.isFinite(clientY)) {
+      const u = this._unprojectScreen(clientX - rect.left, clientY - rect.top);
+      targetAz = u.azDeg;
+      targetEl = clamp(u.elDeg, 10, 84);
     } else {
-      let targetX;
-      let targetY;
-
-      if (Number.isFinite(clientX) && Number.isFinite(clientY)) {
-        targetX = clientX - rect.left;
-        targetY = clientY - rect.top;
-      } else {
-        targetX = rand(this._width * 0.14, this._width * 0.86);
-        targetY = rand(this._height * 0.14, Math.max(this._height * 0.35, this._skylineTopPx - PX * 10));
-      }
-
-      const minX = PX * 8;
-      const maxX = Math.max(minX + PX, this._width - PX * 8);
-      const minY = Math.max(PX * 10, this._height * 0.1);
-      const maxY = Math.max(minY + PX * 4, this._skylineTopPx - PX * 6);
-
-      targetX = clamp(targetX, minX, maxX);
-      targetY = clamp(targetY, minY, maxY);
-
-      rocket = this._spawnRocket(targetX, targetY, safePattern, true, safeScale);
+      targetAz = normalizeYaw(sv.yawDeg + rand(-28, 28));
+      targetEl = clamp(sv.pitchDeg + rand(-6, 18), 16, 72);
     }
+    const rocket = this._spawnSkyRocket(targetAz, targetEl, safePattern, true, safeScale);
 
     if (this._onLaunch && rocket) {
       try {
@@ -3106,64 +3021,24 @@ export class FireworksEngine {
       safeCount = Math.max(2, Math.ceil(safeCount * 0.6));
     }
 
-    if (this._skyView.enabled) {
-      const sv = this._skyView;
-      const span = Math.max(60, sv.fovXDeg * 1.15);
-      for (let i = 0; i < safeCount; i++) {
-        const frac = safeCount === 1 ? 0.5 : i / (safeCount - 1);
-        const az = normalizeYaw(sv.yawDeg - span * 0.5 + frac * span + rand(-8, 8));
-        const el = clamp(sv.pitchDeg + rand(-2, 22), 16, 68);
-        let pattern = 'random';
-        if (safeCount >= 4 && i === 1) pattern = 'six';
-        else if (safeCount >= 4 && i === 2) pattern = 'seven';
-        const delay = i * (this._reducedMotion ? 0.16 : 0.085) + rand(0, 0.04);
-        this._scheduledLaunches.push({
-          fireAt: this._elapsed + delay,
-          isSky3D: true,
-          az,
-          el,
-          pattern,
-          fast: true,
-          scale: 1,
-        });
-      }
-      return;
-    }
-
-    const minX = this._width * 0.12;
-    const maxX = this._width * 0.88;
-    const span = Math.max(PX * 10, maxX - minX);
-    const minY = Math.max(PX * 12, this._height * 0.14);
-    const maxY = Math.max(minY + PX * 8, Math.min(this._height * 0.56, this._skylineTopPx - PX * 8));
-
-    // Spread rockets evenly across sky slices with jitter for a wide arcade fan
-    const indices = Array.from({ length: safeCount }, (_, i) => i);
-    for (let i = indices.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [indices[i], indices[j]] = [indices[j], indices[i]];
-    }
-
+    const sv = this._getActiveHorizonView();
+    const span = Math.max(60, Math.min(130, sv.fovXDeg * 1.1));
     for (let i = 0; i < safeCount; i++) {
-      const slot = indices[i];
-      const frac = safeCount === 1 ? 0.5 : slot / (safeCount - 1);
-      const jitter = safeCount > 1 ? rand(-span / (safeCount * 3), span / (safeCount * 3)) : 0;
-      const tx = clamp(minX + frac * span + jitter, PX * 8, this._width - PX * 8);
-      const ty = rand(minY, maxY);
-
+      const frac = safeCount === 1 ? 0.5 : i / (safeCount - 1);
+      const az = normalizeYaw(sv.yawDeg - span * 0.5 + frac * span + rand(-8, 8));
+      const el = clamp(sv.pitchDeg + rand(-2, 22), 16, 68);
       let pattern = 'random';
-      if (safeCount >= 4 && i === 1) {
-        pattern = 'six';
-      } else if (safeCount >= 4 && i === 2) {
-        pattern = 'seven';
-      }
-
+      if (safeCount >= 4 && i === 1) pattern = 'six';
+      else if (safeCount >= 4 && i === 2) pattern = 'seven';
       const delay = i * (this._reducedMotion ? 0.16 : 0.085) + rand(0, 0.04);
       this._scheduledLaunches.push({
         fireAt: this._elapsed + delay,
-        tx,
-        ty,
+        isSky3D: true,
+        az,
+        el,
         pattern,
         fast: true,
+        scale: 1,
       });
     }
   }
@@ -3880,20 +3755,7 @@ export class FireworksEngine {
       }
     }
 
-    // 2. Cute 8-bit pixel-art crescent moon
-    const { gx: mx, gy: my } = this._moonPos;
-    for (let r = 0; r < MOON_BITMAP.length; r++) {
-      const line = MOON_BITMAP[r];
-      for (let c = 0; c < line.length; c++) {
-        const ch = line[c];
-        if (ch !== '.') {
-          bctx.fillStyle = MOON_COLORS[ch];
-          bctx.fillRect((mx + c) * PX, (my + r) * PX, PX, PX);
-        }
-      }
-    }
-
-    // Far city skyline is rendered dynamically inside the unified pannable 360° horizon.
+    // Crescent moon & far city skyline are rendered dynamically in world-anchored coordinates.
   }
 
   // ---------------------------------------------------------------------------
@@ -5422,14 +5284,12 @@ export class FireworksEngine {
         p.vEl -= p.gravityEl * dt;
         p.az = normalizeYaw(p.az + p.vAz * dt);
         p.el += p.vEl * dt;
-        if (this._skyView.enabled) {
-          const cur = this._projectSky(p.az, p.el);
-          const prv = this._projectSky(p.prevAz, p.prevEl);
-          p.x = cur.sx;
-          p.y = cur.sy;
-          p.prevX = prv.sx;
-          p.prevY = prv.sy;
-        }
+        const cur = this._projectSky(p.az, p.el);
+        const prv = this._projectSky(p.prevAz, p.prevEl);
+        p.x = cur.sx;
+        p.y = cur.sy;
+        p.prevX = prv.sx;
+        p.prevY = prv.sy;
       } else {
         p.prevX = p.x;
         p.prevY = p.y;
@@ -5453,16 +5313,18 @@ export class FireworksEngine {
       }
     }
 
-    // 8. Celebration mode drifting 8-bit confetti sparkles
+    // 8. Celebration mode drifting 8-bit confetti sparkles (world-anchored around active sky dome!)
     if (this._mode === 'celebration' && this._elapsed >= this._nextConfettiAt) {
       const spawnCap = this._reducedMotion ? Math.floor(MAX_CONFETTI * 0.45) : MAX_CONFETTI;
       if (this._confetti.length < spawnCap) {
         const pal = pick(PALETTE);
+        const sv = this._getActiveHorizonView();
         this._confetti.push({
-          x: rand(PX * 2, this._width - PX * 2),
-          y: -PX,
-          vy: rand(34, 72),
-          swayAmp: rand(12, 28),
+          azDeg: normalizeYaw(sv.yawDeg + rand(-sv.fovXDeg * 0.72, sv.fovXDeg * 0.72)),
+          elDeg: sv.pitchDeg + sv.fovYDeg * 0.54 + rand(0, 6),
+          vAz: rand(-1.8, 1.8),
+          vEl: rand(-9.5, -4.8),
+          swayAzAmp: rand(0.9, 2.2),
           swayFreq: rand(2.2, 4.5),
           phase: rand(0, Math.PI * 2),
           color: pal.main,
@@ -5476,18 +5338,22 @@ export class FireworksEngine {
     for (let i = this._confetti.length - 1; i >= 0; i--) {
       const c = this._confetti[i];
       c.age += dt;
-      c.y += c.vy * dt;
-      if (c.y > this._height + PX * 2) {
-        this._confetti.splice(i, 1);
+      if (Number.isFinite(c.azDeg) && Number.isFinite(c.elDeg)) {
+        c.azDeg = normalizeYaw(c.azDeg + (c.vAz || 0) * dt);
+        c.elDeg += (c.vEl || -6) * dt;
+        if (c.elDeg < -2) {
+          this._confetti.splice(i, 1);
+        }
+      } else {
+        c.y += (c.vy || 40) * dt;
+        if (c.y > this._height + PX * 2) {
+          this._confetti.splice(i, 1);
+        }
       }
     }
 
-    // 9. Update flying 8-bit Santa (flat mode OR 360° globe-orbiting mode)
-    if (this._skyView.enabled) {
-      this._updateSanta360(dt);
-    } else {
-      this._updateSanta(dt);
-    }
+    // 9. Update flying 8-bit Santa (unified world-anchored globe-orbiting Santa)
+    this._updateSanta360(dt);
 
     // 10. Update falling snow & festive interactive town props/villagers/snowballs
     this._updateTown(dt);
@@ -5556,10 +5422,8 @@ export class FireworksEngine {
     const isBlizzard = this._weather === 'blizzard';
     const groundYFlat = this._getTownGroundY();
 
-    // 1. Falling crisp pixel snowflakes:
-    //    - Flat mode: bg flakes fall behind town; fg flakes physically land & accumulate on _snowDriftCols!
-    //    - 360° mode: spherical world-anchored _snowflakes360 fall in world elevation & accumulate on _snowDrift360Cols!
-    if (this._skyView.enabled) {
+    // 1. World-anchored spherical falling pixel snowflakes & blizzard wind streaks (both flat-swipe & 360° modes)
+    {
       const active360 = this._reducedMotion
         ? Math.floor(this._snowflakes360.length * 0.55)
         : this._snowflakes360.length;
@@ -5596,60 +5460,6 @@ export class FireworksEngine {
             ws.elDeg = rand(28, 76);
             ws.azDeg = rand(0, 360);
           }
-        }
-      }
-    } else {
-      const activeCount = this._reducedMotion ? Math.floor(this._snowflakes.length * 0.55) : this._snowflakes.length;
-      const depositAmtFlat = isBlizzard ? 0.3 : 0.14;
-      for (let i = 0; i < activeCount; i++) {
-        const sf = this._snowflakes[i];
-        sf.y += sf.vy * speedFactor * dt;
-        if (isBlizzard && sf.vx) {
-          sf.x += sf.vx * speedFactor * dt;
-          if (sf.x > this._width + PX * 3) sf.x = -PX * 3;
-        }
-        if (sf.layer !== 'bg' && this._cols > 0) {
-          const sway = this._reducedMotion ? 0 : Math.sin(t * sf.swayFreq + sf.phase) * sf.swayAmp;
-          const landAz = this._unprojectHorizonAz(sf.x + sway);
-          const inBay = landAz > 160 && landAz < 200;
-          const bin = Math.floor(landAz / 5) % 72;
-          const driftH = inBay ? 0 : (this._snowDrift360Cols[bin] || 0) * PX;
-          const surfaceY = groundYFlat - driftH;
-          if (sf.y >= surfaceY) {
-            if (!inBay) {
-              this._depositSnow360(landAz, depositAmtFlat);
-            }
-            sf.y = -PX * 2;
-            sf.x = rand(0, this._width);
-            continue;
-          }
-        }
-        if (sf.y > this._height + PX * 2) {
-          sf.y = -PX * 2;
-          sf.x = rand(0, this._width);
-        }
-      }
-
-      // 1b. Blizzard pixel wind-streak dashes (flat mode)
-      if (isBlizzard) {
-        const want = this._reducedMotion ? 6 : clamp(Math.round(this._width / 80), 14, 34);
-        while (this._windStreaks.length < want && this._width > 0) {
-          this._windStreaks.push({
-            x: rand(-this._width * 0.2, this._width),
-            y: rand(0, this._height),
-            vx: rand(270, 440),
-            lenCells: randInt(4, 9),
-            alpha: rand(0.18, 0.36),
-          });
-        }
-        for (const ws of this._windStreaks) {
-          ws.x += ws.vx * speedFactor * dt;
-          ws.y += 28 * dt;
-          if (ws.x > this._width + ws.lenCells * PX) {
-            ws.x = -ws.lenCells * PX;
-            ws.y = rand(0, this._height);
-          }
-          if (ws.y > this._height) ws.y = rand(0, this._height * 0.5);
         }
       }
     }
@@ -5715,9 +5525,53 @@ export class FireworksEngine {
       if (sm.buildPopTimer > 0) sm.buildPopTimer = Math.max(0, sm.buildPopTimer - dt);
     }
 
-    // 4. Flat-mode vs 360°-mode town life
-    if (!this._skyView.enabled) {
-      // Flat wish lanterns drifting upward gently across night sky
+    // 4. World-anchored plaza upgrade motion (Holiday Express Train & Cocoa Stand steam) in BOTH modes
+    if (this._townUpgrades.cocoaStand) {
+      this._cocoaSteamTimer += dt;
+      if (this._cocoaSteamTimer >= (this._elapsed < this._cocoaBoostUntil ? 0.22 : 0.62)) {
+        this._cocoaSteamTimer = 0;
+        if (this._plazaSteam360.length < 36) {
+          this._plazaSteam360.push({
+            azDeg: normalizeYaw(350 + rand(-0.8, 0.8)),
+            dyPx: -PX * 6,
+            vAz: rand(-0.3, 0.5),
+            vyPx: rand(-24, -14),
+            age: 0,
+            life: rand(1.1, 1.7),
+            color: '#fff8ee',
+          });
+        }
+      }
+    }
+    if (this._townUpgrades.pixelTrain) {
+      const trainBoost = t < this._trainBoostUntil ? 1.85 : 1;
+      const speedDegPerSec = (this._reducedMotion ? 2.4 : 5.2) * trainBoost;
+      this._trainAzDeg = normalizeYaw(this._trainAzDeg + speedDegPerSec * dt);
+      this._trainSteamTimer += dt;
+      if (this._trainSteamTimer >= (t < this._trainBoostUntil ? 0.14 : 0.34)) {
+        this._trainSteamTimer = 0;
+        if (this._plazaSteam360.length < 36) {
+          this._plazaSteam360.push({
+            azDeg: normalizeYaw(this._trainAzDeg + 21.5),
+            dyPx: -PX * 9,
+            vAz: rand(-1.0, -0.2),
+            vyPx: rand(-28, -16),
+            age: 0,
+            life: rand(1.0, 1.8),
+            color: '#eef7ff',
+          });
+        }
+      }
+    }
+    for (let i = this._plazaSteam360.length - 1; i >= 0; i--) {
+      const sp = this._plazaSteam360[i];
+      sp.age += dt;
+      sp.azDeg = normalizeYaw(sp.azDeg + sp.vAz * dt);
+      sp.dyPx += sp.vyPx * dt;
+      if (sp.age >= sp.life) this._plazaSteam360.splice(i, 1);
+    }
+
+    if (false) {
       const maxLanternY = Math.max(PX * 16, this._skylineTopPx > 0 ? this._skylineTopPx - PX * 8 : this._height * 0.56);
       for (const ln of this._wishLanternsFlat) {
         ln.y -= ln.vy * (this._reducedMotion ? 0.35 : 1) * dt;
@@ -6110,8 +5964,8 @@ export class FireworksEngine {
         }
       }
 
-      // 4e. 360° Floating glowing sky lanterns (3D dome mode only)
-      if (this._skyView.enabled) {
+      // 4e. 360° Floating glowing sky lanterns (both flat-swipe & 360° dome modes)
+      {
         const lanternFactor = this._reducedMotion ? 0.35 : 1;
         for (const ln of this._skyLanterns360) {
           ln.elDeg += ln.riseSpeed * lanternFactor * dt;
@@ -6133,8 +5987,8 @@ export class FireworksEngine {
         boat.dir = 1;
       }
 
-      // 4g. 360° Pixel shooting star + meteor shower mode (3D dome mode only)
-      if (this._skyView.enabled) {
+      // 4g. 360° Pixel shooting star + meteor shower mode (both flat-swipe & 360° dome modes)
+      {
         if (this._weather === 'meteor') {
           if (t >= this._nextShootingStar360At && this._meteors360.length < (this._reducedMotion ? 3 : 6)) {
             const dir = Math.random() < 0.6 ? 1 : -1;
@@ -6424,8 +6278,8 @@ export class FireworksEngine {
   }
 
   _triggerAutoLaunch() {
-    if (this._skyView.enabled) {
-      const sv = this._skyView;
+    {
+      const sv = this._getActiveHorizonView();
       if (this._mode === 'celebration') {
         const span = !this._reducedMotion && Math.random() < 0.35 ? 160 : 75;
         if (!this._reducedMotion && this._autoLaunchCount % 4 === 0) {
@@ -6544,7 +6398,7 @@ export class FireworksEngine {
       return;
     }
 
-    // 1. Pre-rendered stepped pixel night sky, dither seams, moon, far skyline
+    // 1. Horizontally uniform stepped 8-bit sky bands + dither seams (no static baked moon/buildings!)
     if (this._bgCanvas) {
       ctx.drawImage(this._bgCanvas, 0, 0);
     } else {
@@ -6552,67 +6406,72 @@ export class FireworksEngine {
       ctx.fillRect(0, 0, this._width, this._height);
     }
 
-    // 1b. Flat-mode Aurora Borealis curtains when weather is 'aurora'
-    if (this._weather === 'aurora') {
-      this._renderFlatAurora(ctx);
-    }
+    // 1b. World-anchored Aurora Borealis curtains (subtle by default, vivid in 'aurora' weather)
+    this._renderSky360Aurora(ctx);
 
-    // 2. Subtle stepped pixel sky-flash illumination (disabled in reduced motion)
-    if (!this._reducedMotion && this._flashes.length > 0) {
-      this._renderSkyFlashes(ctx);
-    }
-
-    // 3. Twinkling 8-bit stars, occasional shooting star, or multi-color meteor shower
-    this._renderStars(ctx);
+    // 2. World-anchored Milky Way, 260 spherical stars, constellations, shooting star/meteors & crescent moon
+    this._renderSky360StarsAndConstellations(ctx);
     if (this._weather === 'meteor') {
-      for (const m of this._meteors) {
-        this._renderShootingStar(ctx, m);
+      for (const m of this._meteors360) {
+        this._renderSky360ShootingStar(ctx, m);
       }
-    } else if (this._shootingStar) {
-      this._renderShootingStar(ctx, this._shootingStar);
+    } else if (this._shootingStar360) {
+      this._renderSky360ShootingStar(ctx, this._shootingStar360);
+    }
+    this._renderSky360Moon(ctx);
+
+    // 2b. World-anchored floating 2027 Wish Lanterns
+    if (this._skyLanterns360.length > 0) {
+      this._renderSky360Lanterns(ctx);
     }
 
-    // 3b. Floating interactive 2027 Wish Lanterns (flat mode)
-    if (this._wishLanternsFlat.length > 0) {
-      this._renderFlatWishLanterns(ctx);
+    // 3. World-anchored sky flashes behind city skyline
+    if (!this._reducedMotion && this._flashes.length > 0) {
+      this._renderSkyFlashes(ctx, true);
     }
 
-    // 4. Rockets & firework particles (behind foreground city skyline)
-    this._renderRockets(ctx);
-    this._renderParticles(ctx);
+    // 4. World-anchored rockets & firework particles (stay pinned over landmarks while swiping!)
+    this._renderRockets(ctx, true);
+    this._renderParticles(ctx, true);
 
-    // 4b. Background falling 8-bit snowflakes drifting *behind* foreground town buildings & landmarks
-    if (this._snowflakes.length > 0) {
-      this._renderSnowflakes(ctx, 'bg');
+    // 4b. Far-depth world-anchored falling snow drifting behind city skyline (with depth parallax!)
+    if (this._snowflakes360.length > 0) {
+      this._renderSnowflakes360(ctx, 'far');
     }
 
-    // 5. Unified pannable 360° horizon (12 world landmarks + ordinary city + 8 festive landmarks + plaza + snowdrifts + villagers)
+    // 5. Unified perspective-projected 360° horizon (12 world landmarks + ordinary city + 8 festive landmarks + train + plaza + snowdrifts + villagers)
     this._renderSky360HorizonAndLandmarks(ctx, this._getTownGroundY());
-    this._renderTownEffects(ctx);
 
-    // 5b. Foreground falling 8-bit pixel snowflakes (collide with snowdrifts!) & blizzard wind dashes
-    if (this._snowflakes.length > 0) {
-      this._renderSnowflakes(ctx, 'fg');
+    // 5b. Mid & near world-anchored falling snow (with foreground parallax!) & world blizzard wind dashes
+    if (this._snowflakes360.length > 0) {
+      this._renderSnowflakes360(ctx, 'near');
     }
-    if (this._weather === 'blizzard' && this._windStreaks.length > 0) {
-      this._renderWindStreaks(ctx);
+    if (this._weather === 'blizzard' && this._windStreaks360.length > 0) {
+      this._renderWindStreaks360(ctx);
     }
 
-    // 6. Flying 8-bit Santa & reindeer sleigh + stardust + notes + "HO HO HO!" + parachute gifts
-    if (this._santaDust.length > 0 || this._santa || this._santaNotes.length > 0 || this._santaPopups.length > 0) {
-      this._renderSantaLayer(ctx);
-    }
+    // 6. World-anchored flying 8-bit Santa & reindeer sleigh + parachute gifts
+    this._renderSky360SantaLayer(ctx);
     if (this._fallingGifts.length > 0) {
-      this._renderFallingGifts(ctx, false);
+      this._renderFallingGifts(ctx, true);
     }
 
-    // 7. Celebration drifting 8-bit pixel confetti sparkles
+    // 7. World-anchored celebration confetti sparkles
     if (this._confetti.length > 0) {
       this._renderConfetti(ctx);
     }
 
-    // 7b. Active Wish Lantern bubble/card (top-most readable UI)
-    if (this._activeWishBubble && !this._activeWishBubble.isSky3D) {
+    // 7b. Screen-space feedback popups & active Wish Lantern bubble
+    if (this._townPopups.length > 0) {
+      const fxPx = this._width < 480 ? 3 : 4;
+      for (const pop of this._townPopups) {
+        const progress = pop.age / pop.life;
+        if (progress > 0.72 && Math.floor(pop.age * 16) % 2 === 0) continue;
+        const fill = progress < 0.16 ? '#ffffff' : pop.color;
+        this._drawMicroText(ctx, pop.text, pop.x, pop.y, fxPx, fill);
+      }
+    }
+    if (this._activeWishBubble && this._activeWishBubble.isSky3D) {
       this._renderActiveWishBubble(ctx);
     }
 
@@ -6781,13 +6640,13 @@ export class FireworksEngine {
   }
 
   _renderWindStreaks360(ctx) {
-    const sv = this._skyView;
+    const sv = this._getActiveHorizonView();
     const cullX = sv.fovXDeg * 0.6;
     const cullY = sv.fovYDeg * 0.6;
     ctx.save();
     ctx.fillStyle = '#dcf4ff';
     for (const ws of this._windStreaks360) {
-      const p = this._projectSky(ws.azDeg, ws.elDeg);
+      const p = this._projectSky(ws.azDeg, ws.elDeg, 1.12);
       if (Math.abs(p.dAz) > cullX || Math.abs(p.relEl) > cullY) continue;
       ctx.globalAlpha = ws.alpha;
       ctx.fillRect(snap(p.sx), snap(p.sy), ws.lenCells * PX, Math.max(2, Math.floor(PX * 0.5)));
@@ -6796,9 +6655,9 @@ export class FireworksEngine {
   }
 
   _renderSnowflakes360(ctx, pass = 'all') {
-    const sv = this._skyView;
-    const cullX = sv.fovXDeg * 0.58;
-    const cullY = sv.fovYDeg * 0.58;
+    const sv = this._getActiveHorizonView();
+    const cullX = sv.fovXDeg * 0.62;
+    const cullY = sv.fovYDeg * 0.62;
     const count = this._reducedMotion
       ? Math.floor(this._snowflakes360.length * 0.55)
       : this._snowflakes360.length;
@@ -6807,7 +6666,9 @@ export class FireworksEngine {
       const sf = this._snowflakes360[i];
       if (pass === 'far' && sf.depth >= 0.9) continue;
       if (pass === 'near' && sf.depth < 0.9) continue;
-      const p = this._projectSky(sf.azDeg, sf.elDeg);
+      // Depth parallax makes closer flakes sweep faster across the camera than distant flakes
+      const parallax = 1.0 + ((sf.depth ?? 1.0) - 1.0) * 0.6;
+      const p = this._projectSky(sf.azDeg, sf.elDeg, parallax);
       if (Math.abs(p.dAz) > cullX || Math.abs(p.relEl) > cullY) continue;
       if (p.sx < -PX * 2 || p.sx > this._width + PX * 2 || p.sy < -PX * 2 || p.sy > this._height + PX * 2) continue;
       ctx.globalAlpha = sf.alpha ?? 1;
@@ -6818,14 +6679,17 @@ export class FireworksEngine {
   }
 
   _renderFallingGifts(ctx, inSky3D = false) {
+    const sv = this._getActiveHorizonView();
     for (const g of this._fallingGifts) {
       if (Boolean(g.isSky3D) !== inSky3D) continue;
+      let cx = snap(g.renderX);
+      let cy = snap(g.renderY);
       if (inSky3D) {
         const proj = this._projectSky(g.az, g.el);
-        if (Math.abs(proj.dAz) > this._skyView.fovXDeg * 0.62) continue;
+        if (Math.abs(proj.dAz) > sv.fovXDeg * 0.62) continue;
+        cx = snap(proj.sx);
+        cy = snap(proj.sy);
       }
-      const cx = snap(g.renderX);
-      const cy = snap(g.renderY);
 
       // 1. White/striped 8-bit parachute canopy above gift box
       const canopyY = cy - PX * 7;
@@ -6866,7 +6730,7 @@ export class FireworksEngine {
     let anchorY = wb.y;
     if (wb.isSky3D) {
       const p = this._projectSky(wb.az, wb.el);
-      if (Math.abs(p.dAz) > this._skyView.fovXDeg * 0.65) return;
+      if (Math.abs(p.dAz) > this._getActiveHorizonView().fovXDeg * 0.65) return;
       anchorX = p.sx;
       anchorY = p.sy;
     }
@@ -6969,7 +6833,7 @@ export class FireworksEngine {
   }
 
   _renderSky360Aurora(ctx) {
-    const sv = this._skyView;
+    const sv = this._getActiveHorizonView();
     const t = this._elapsed;
     const boosted = this._weather === 'aurora';
     const waveRate = this._reducedMotion ? 0.25 : boosted ? 0.95 : 0.72;
@@ -6982,7 +6846,6 @@ export class FireworksEngine {
       ribbons.push({ azStart: 15, span: 185, baseEl: 42, heightCells: 14, alphaBase: 0.2, offset: 4.2 });
     }
     const stepDeg = 2.0;
-    const colW = Math.max(PX * 2, Math.ceil(((stepDeg / sv.fovXDeg) * this._width) / PX) * PX + PX);
 
     ctx.save();
     for (const r of ribbons) {
@@ -6996,13 +6859,17 @@ export class FireworksEngine {
         const ripple =
           Math.sin(t * waveRate + azRad * 4 + r.offset) * 5 +
           Math.cos(t * waveRate * 0.65 - azRad * 2) * 3;
-        const proj = this._projectSky(az, r.baseEl + ripple);
-        if (Math.abs(proj.dAz) > sv.fovXDeg * 0.62) continue;
-        if (proj.sx < -colW || proj.sx > this._width + colW) continue;
+        const el = r.baseEl + ripple;
+        const projL = this._projectSky(az - stepDeg * 0.52, el);
+        const projR = this._projectSky(az + stepDeg * 0.52, el);
+        if (Math.abs(projL.dAz) > sv.fovXDeg * 0.64 && Math.abs(projR.dAz) > sv.fovXDeg * 0.64) continue;
+        if (projR.sx <= projL.sx) continue;
+        const colW = Math.max(PX * 2, snap(projR.sx) - snap(projL.sx) + PX);
+        if (projR.sx < -colW || projL.sx > this._width + colW) continue;
 
-        const gx = snap(proj.sx);
+        const gx = snap(projL.sx);
         const colH = Math.max(4, Math.round(r.heightCells * (0.55 + 0.45 * edgeFade)));
-        const botY = snap(proj.sy);
+        const botY = snap(projL.sy);
 
         // Stepped 4-tier vertical pixel curtain (emerald -> cyan -> violet -> pink)
         for (let c = 0; c < 4; c++) {
@@ -7029,7 +6896,7 @@ export class FireworksEngine {
       const az = normalizeYaw(st.az - dirSign * i * 0.9);
       const el = st.el - (st.vEl / Math.max(1, Math.abs(st.vAz))) * i * 0.9;
       const p = this._projectSky(az, el);
-      if (Math.abs(p.dAz) > this._skyView.fovXDeg * 0.62) continue;
+      if (Math.abs(p.dAz) > this._getActiveHorizonView().fovXDeg * 0.62) continue;
       ctx.fillStyle =
         i === 0 ? '#ffffff' : i <= 2 ? accent : i <= 4 ? '#7c8cff' : '#3a4282';
       ctx.fillRect(snap(p.sx), snap(p.sy), PX, PX);
@@ -7037,7 +6904,7 @@ export class FireworksEngine {
   }
 
   _renderSky360Lanterns(ctx) {
-    const sv = this._skyView;
+    const sv = this._getActiveHorizonView();
     const t = this._elapsed;
     const swayMult = this._reducedMotion ? 0.25 : 1;
     ctx.save();
@@ -7073,7 +6940,7 @@ export class FireworksEngine {
   }
 
   _renderSky360StarsAndConstellations(ctx) {
-    const sv = this._skyView;
+    const sv = this._getActiveHorizonView();
     const t = this._elapsed;
     const cullHalfX = sv.fovXDeg * 0.58;
     const cullHalfY = sv.fovYDeg * 0.58;
@@ -7333,26 +7200,14 @@ export class FireworksEngine {
       let flashStrength = 0;
       if (hasFlashes) {
         for (const f of this._flashes) {
-          if (this._skyView.enabled) {
-            if (!f.isSky3D) continue;
-            const distAz = Math.abs(shortestDelta(slot.azDeg, f.az));
-            if (distAz < 28) {
-              const s = 1 - f.age / f.life;
-              if (s > flashStrength) {
-                flashStrength = s;
-                flashColor = f.color;
-                flashLight = f.light;
-              }
-            }
-          } else if (!f.isSky3D) {
-            const distX = Math.abs(f.x - p.sx);
-            if (distX < this._width * 0.34) {
-              const s = 1 - f.age / f.life;
-              if (s > flashStrength) {
-                flashStrength = s;
-                flashColor = f.color;
-                flashLight = f.light;
-              }
+          if (!f.isSky3D) continue;
+          const distAz = Math.abs(shortestDelta(slot.azDeg, f.az));
+          if (distAz < 28) {
+            const s = 1 - f.age / f.life;
+            if (s > flashStrength) {
+              flashStrength = s;
+              flashColor = f.color;
+              flashLight = f.light;
             }
           }
         }
@@ -7378,17 +7233,20 @@ export class FireworksEngine {
       });
     }
 
-    // 2. Seamless 360° wraparound festive pixel buildings (180 columns, 2° each)
-    const minAzOff = -sv.fovXDeg * 0.62;
-    const maxAzOff = sv.fovXDeg * 0.62;
-    const colW = Math.max(PX * 3, Math.ceil(((2 / sv.fovXDeg) * this._width) / PX) * PX + PX);
+    // 2. Seamless 360° wraparound festive pixel buildings (180 columns, 2° each, true perspective width!)
+    const minAzOff = -sv.fovXDeg * 0.64;
+    const maxAzOff = sv.fovXDeg * 0.64;
 
     for (let i = 0; i < this._skyline360.length; i++) {
       const col = this._skyline360[i];
       const dAz = shortestDelta(sv.yawDeg, col.azDeg);
       if (dAz < minAzOff || dAz > maxAzOff) continue;
 
-      const sx = snap(this._width * 0.5 + (dAz / sv.fovXDeg) * this._width);
+      const pL = this._projectHorizon(col.azDeg - 1.05, 0);
+      const pR = this._projectHorizon(col.azDeg + 1.05, 0);
+      if (pR.sx <= pL.sx || pR.sx < -PX * 4 || pL.sx > this._width + PX * 4) continue;
+      const sx = snap(pL.sx);
+      const colW = Math.max(PX * 2, snap(pR.sx) - sx + PX);
       const bh = col.heightCells * PX;
       const by = hy - bh;
 
@@ -7432,21 +7290,13 @@ export class FireworksEngine {
         }
       }
 
-      // Rooftop flash reflection from nearby 360° fireworks
+      // Rooftop flash reflection from nearby world-anchored fireworks
       let rimColor = col.isFar ? '#211c52' : '#1c1747';
       if (!col.isFar && hasFlashes) {
         for (const f of this._flashes) {
-          if (this._skyView.enabled) {
-            if (!f.isSky3D) continue;
-            const distAz = Math.abs(shortestDelta(col.azDeg, f.az));
-            if (distAz < 26) {
-              const strength = 1 - f.age / f.life;
-              if (strength > 0.25) {
-                rimColor = strength > 0.65 && !this._reducedMotion ? f.light : f.color;
-                break;
-              }
-            }
-          } else if (!f.isSky3D && Math.abs(f.x - sx) < this._width * 0.34) {
+          if (!f.isSky3D) continue;
+          const distAz = Math.abs(shortestDelta(col.azDeg, f.az));
+          if (distAz < 26) {
             const strength = 1 - f.age / f.life;
             if (strength > 0.25) {
               rimColor = strength > 0.65 && !this._reducedMotion ? f.light : f.color;
@@ -7675,18 +7525,20 @@ export class FireworksEngine {
       void plazaBottomH;
     }
 
-    // 2c-ii. Unlocked Holiday Express Train (flat-swipe mode) & Plaza Steam Puffs
-    if (!this._skyView.enabled && this._townUpgrades.pixelTrain) {
+    // 2c-ii. World-anchored Holiday Express Train & Plaza Steam Puffs (both flat-swipe & 360° modes)
+    if (this._townUpgrades.pixelTrain) {
       this._renderPixelTrain(ctx, hy);
     }
-    if (!this._skyView.enabled && this._plazaSteamPuffs.length > 0) {
-      for (const sp of this._plazaSteamPuffs) {
+    if (this._plazaSteam360.length > 0) {
+      for (const sp of this._plazaSteam360) {
+        const pp = this._projectHorizon(sp.azDeg, 0);
+        if (Math.abs(pp.dAz) > sv.fovXDeg * 0.65) continue;
         const u = sp.age / sp.life;
         if (u > 0.72 && Math.floor(sp.age * 10) % 2 === 0) continue;
         ctx.save();
         ctx.globalAlpha = Math.max(0.14, (1 - u) * 0.65);
         ctx.fillStyle = sp.color || '#eef7ff';
-        ctx.fillRect(snap(sp.x), snap(sp.y), u > 0.45 ? PX * 3 : PX * 2, u > 0.45 ? PX * 2 : PX);
+        ctx.fillRect(snap(pp.sx), snap(hy + sp.dyPx), u > 0.45 ? PX * 3 : PX * 2, u > 0.45 ? PX * 2 : PX);
         ctx.restore();
       }
     }
@@ -8673,15 +8525,18 @@ export class FireworksEngine {
     // 1. Stardust trail in sky coordinates
     for (const d of this._santa360Dust) {
       const p = this._projectSky(d.az, d.el);
-      if (Math.abs(p.dAz) > this._skyView.fovXDeg * 0.62) continue;
+      if (Math.abs(p.dAz) > this._getActiveHorizonView().fovXDeg * 0.62) continue;
       const progress = d.age / d.life;
       if (progress > 0.6 && Math.floor(d.age * 16) % 2 === 0) continue;
       ctx.fillStyle = progress < 0.25 ? '#ffffff' : d.color;
       ctx.fillRect(snap(p.sx), snap(p.sy), PX, PX);
     }
 
-    // 2. Globe-orbiting Santa sprite
+    // 2. Globe-orbiting Santa sprite (live-projected so camera swipe stays locked frame-accurately)
     const s = this._santa360;
+    if (s.active) {
+      this._syncSanta360Projection();
+    }
     if (s.active && s.inView) {
       const cellPx = s.cellPx || PX;
       const frame = Math.floor(s.age * (this._reducedMotion ? 3 : 6)) % 2 === 0 ? SANTA_FRAME_A : SANTA_FRAME_B;
@@ -8709,7 +8564,7 @@ export class FireworksEngine {
     // 3. Rising pixel music notes in sky coordinates
     for (const n of this._santa360Notes) {
       const p = this._projectSky(n.az, n.el);
-      if (Math.abs(p.dAz) > this._skyView.fovXDeg * 0.62) continue;
+      if (Math.abs(p.dAz) > this._getActiveHorizonView().fovXDeg * 0.62) continue;
       const progress = n.age / n.life;
       if (progress > 0.65 && Math.floor(n.age * 18) % 2 === 0) continue;
       const nx = Math.floor(p.sx / fxPx) * fxPx;
@@ -8731,7 +8586,7 @@ export class FireworksEngine {
     // 4. Floating "HO HO HO!" pixel popups anchored in sky coordinates
     for (const pop of this._santa360Popups) {
       const p = this._projectSky(pop.az, pop.el);
-      if (Math.abs(p.dAz) > this._skyView.fovXDeg * 0.62) continue;
+      if (Math.abs(p.dAz) > this._getActiveHorizonView().fovXDeg * 0.62) continue;
       const progress = pop.age / pop.life;
       if (progress > 0.72 && Math.floor(pop.age * 18) % 2 === 0) continue;
       const fill =
@@ -8794,7 +8649,7 @@ export class FireworksEngine {
       if (inSky3D) {
         if (!f.isSky3D) continue;
         const proj = this._projectSky(f.az, f.el);
-        if (Math.abs(proj.dAz) > this._skyView.fovXDeg * 0.75) continue;
+        if (Math.abs(proj.dAz) > this._getActiveHorizonView().fovXDeg * 0.75) continue;
         fx = proj.sx;
         fy = proj.sy;
       } else if (f.isSky3D) {
@@ -8868,15 +8723,19 @@ export class FireworksEngine {
   }
 
   _renderRockets(ctx, inSky3D = false) {
+    const sv = this._getActiveHorizonView();
     for (const r of this._rockets) {
+      let rx = snap(r.x);
+      let ry = snap(r.y);
       if (inSky3D) {
         if (!r.isSky3D) continue;
-        if (Math.abs(shortestDelta(this._skyView.yawDeg, r.az)) > this._skyView.fovXDeg * 0.65) continue;
+        const proj = this._projectSky(r.az, r.el);
+        if (Math.abs(proj.dAz) > sv.fovXDeg * 0.65) continue;
+        rx = snap(proj.sx);
+        ry = snap(proj.sy);
       } else if (r.isSky3D) {
         continue;
       }
-      const rx = snap(r.x);
-      const ry = snap(r.y);
       const s = r.scale ?? 1;
 
       if (r.inApexHang) {
@@ -8922,11 +8781,22 @@ export class FireworksEngine {
   }
 
   _renderParticles(ctx, inSky3D = false) {
+    const sv = this._getActiveHorizonView();
     for (const p of this._particles) {
+      let sx = p.x;
+      let sy = p.y;
+      let psx = p.prevX;
+      let psy = p.prevY;
       if (inSky3D) {
         if (!p.isSky3D) continue;
-        if (Math.abs(shortestDelta(this._skyView.yawDeg, p.az)) > this._skyView.fovXDeg * 0.65) continue;
-        if (p.x < -PX * 4 || p.x > this._width + PX * 4 || p.y < -PX * 4 || p.y > this._height + PX * 4) continue;
+        const cur = this._projectSky(p.az, p.el);
+        if (Math.abs(cur.dAz) > sv.fovXDeg * 0.65) continue;
+        if (cur.sx < -PX * 4 || cur.sx > this._width + PX * 4 || cur.sy < -PX * 4 || cur.sy > this._height + PX * 4) continue;
+        const prv = this._projectSky(p.prevAz ?? p.az, p.prevEl ?? p.el);
+        sx = cur.sx;
+        sy = cur.sy;
+        psx = prv.sx;
+        psy = prv.sy;
       } else if (p.isSky3D) {
         continue;
       }
@@ -8944,19 +8814,19 @@ export class FireworksEngine {
         fill = progress < 0.3 ? p.light : progress < 0.7 ? p.color : p.dark;
       } else if (p.isGlyph) {
         // Glittering shimmer on "6" & "7" glyph pixels
-        const shimmer = Math.floor(p.age * 14 + p.x * 0.1) % 7 === 0;
+        const shimmer = Math.floor(p.age * 14 + sx * 0.1) % 7 === 0;
         fill = progress < 0.08 || shimmer ? p.light : progress > 0.8 ? p.dark : p.color;
       } else {
         fill = progress < 0.1 ? p.light : progress > 0.76 ? p.dark : p.color;
       }
 
-      const gx = snap(p.x);
-      const gy = snap(p.y);
+      const gx = snap(sx);
+      const gy = snap(sy);
 
       // Stepped pixel trail behind moving sparks
       if (p.trail && progress < 0.78) {
-        const px = snap(p.prevX);
-        const py = snap(p.prevY);
+        const px = snap(psx);
+        const py = snap(psy);
         if (px !== gx || py !== gy) {
           ctx.fillStyle = p.dark;
           ctx.fillRect(px, py, PX, PX);
@@ -9678,26 +9548,44 @@ export class FireworksEngine {
   }
 
   _renderPixelTrain(ctx, groundY) {
-    const x0 = snap(this._trainX);
+    const sv = this._getActiveHorizonView();
     const boosted = this._elapsed < this._trainBoostUntil;
     const wheelShift = Math.floor(this._elapsed * (boosted ? 12 : 6)) % 2;
     const bulbShift = Math.floor(this._elapsed * (boosted ? 6 : 2.5));
+    const railH = Math.max(2, Math.floor(PX * 0.5));
 
-    // Faint steel rail line right above the plaza curb
+    // Faint steel rail line right above the plaza curb (projected continuously in world space)
     ctx.fillStyle = '#4e5b88';
-    ctx.fillRect(0, groundY - PX, this._width, Math.max(2, Math.floor(PX * 0.5)));
+    ctx.fillRect(0, groundY - PX, this._width, railH);
 
-    // 3 Festive lit passenger / gift cars behind the steam engine
+    // Subtle railway sleepers anchored in world azimuth so track motion feels grounded while swiping
+    const tieStart = Math.floor((sv.yawDeg - sv.fovXDeg * 0.6) / 3);
+    const tieEnd = Math.ceil((sv.yawDeg + sv.fovXDeg * 0.6) / 3);
+    ctx.fillStyle = '#2d3559';
+    for (let k = tieStart; k <= tieEnd; k++) {
+      const tp = this._projectHorizon(normalizeYaw(k * 3), 0);
+      if (tp.sx >= -PX && tp.sx <= this._width + PX) {
+        ctx.fillRect(snap(tp.sx), groundY - PX + railH, PX, Math.max(2, Math.floor(PX * 0.5)));
+      }
+    }
+
+    const baseAz = this._trainAzDeg;
+    // 3 Festive lit passenger / gift cars behind the steam engine (world-angle span = 24°)
     const cars = [
-      { ox: 0, w: 10, body: '#178a42', stripe: '#ffe600', isGift: true },
-      { ox: 11, w: 10, body: '#9e112e', stripe: '#ffe600', isGift: false },
-      { ox: 22, w: 10, body: '#25398c', stripe: '#00f5ff', isGift: false },
+      { az0: 0, az1: 5.2, body: '#178a42', stripe: '#ffe600', isGift: true },
+      { az0: 5.8, az1: 11.0, body: '#9e112e', stripe: '#ffe600', isGift: false },
+      { az0: 11.6, az1: 16.8, body: '#25398c', stripe: '#00f5ff', isGift: false },
     ];
     for (let ci = 0; ci < cars.length; ci++) {
       const car = cars[ci];
-      const cx = x0 + car.ox * PX;
-      const cw = car.w * PX;
+      const pL = this._projectHorizon(normalizeYaw(baseAz + car.az0), 0);
+      const pR = this._projectHorizon(normalizeYaw(baseAz + car.az1), 0);
+      if (Math.abs(pL.dAz) > sv.fovXDeg * 0.68 && Math.abs(pR.dAz) > sv.fovXDeg * 0.68) continue;
+      if (pR.sx <= pL.sx || pR.sx < -PX * 4 || pL.sx > this._width + PX * 4) continue;
+      const cx = snap(pL.sx);
+      const cw = Math.max(PX * 4, snap(pR.sx) - cx);
       const cy = groundY - PX * 7;
+
       // Coupling bar to next car
       ctx.fillStyle = '#140b2c';
       ctx.fillRect(cx + cw, groundY - PX * 3, PX, PX);
@@ -9714,22 +9602,27 @@ export class FireworksEngine {
       ctx.fillRect(cx, cy + PX * 4, cw, PX);
       if (car.isGift) {
         // Piled colorful gift boxes on flatbed car
+        const g1w = Math.max(PX * 2, Math.floor(cw * 0.3));
+        const g2w = Math.max(PX * 2, Math.floor(cw * 0.4));
+        const g2x = cx + Math.floor(cw * 0.5);
         ctx.fillStyle = '#ff3b7f';
-        ctx.fillRect(cx + PX, cy - PX * 2, PX * 3, PX * 2);
+        ctx.fillRect(cx + PX, cy - PX * 2, g1w, PX * 2);
         ctx.fillStyle = '#00f5ff';
-        ctx.fillRect(cx + PX * 5, cy - PX * 3, PX * 4, PX * 3);
+        ctx.fillRect(g2x, cy - PX * 3, g2w, PX * 3);
         ctx.fillStyle = '#ffe600';
-        ctx.fillRect(cx + PX * 2, cy - PX * 2, PX, PX * 2);
-        ctx.fillRect(cx + PX * 6.5, cy - PX * 3, PX, PX * 3);
+        ctx.fillRect(cx + PX + Math.floor(g1w * 0.4), cy - PX * 2, PX, PX * 2);
+        ctx.fillRect(g2x + Math.floor(g2w * 0.4), cy - PX * 3, PX, PX * 3);
       } else {
-        // Warm illuminated passenger windows
-        ctx.fillStyle = '#ffe66d';
-        ctx.fillRect(cx + PX, cy + PX, PX * 2, PX * 2);
-        ctx.fillRect(cx + PX * 4, cy + PX, PX * 2, PX * 2);
-        ctx.fillRect(cx + PX * 7, cy + PX, PX * 2, PX * 2);
+        // Warm illuminated passenger windows scaled smoothly across car width
+        const winW = Math.max(PX, Math.floor((cw - PX * 4) / 3.8));
+        for (let wi = 0; wi < 3; wi++) {
+          const wx = cx + PX + Math.floor((wi * (cw - PX * 2 - winW)) / 2);
+          ctx.fillStyle = '#ffe66d';
+          ctx.fillRect(wx, cy + PX, winW, PX * 2);
+        }
       }
       // Gold-rimmed spinning wheels
-      for (const wx of [cx + PX * 1.5, cx + cw - PX * 3]) {
+      for (const wx of [cx + Math.floor(cw * 0.14), cx + cw - Math.floor(cw * 0.28) - PX]) {
         ctx.fillStyle = '#140b2c';
         ctx.fillRect(wx, groundY - PX * 2, PX * 2, PX * 2);
         ctx.fillStyle = '#ffe600';
@@ -9737,45 +9630,55 @@ export class FireworksEngine {
       }
     }
 
-    // Crimson & Gold Steam Engine at front (ox = 33..45)
-    const ex = x0 + 33 * PX;
-    const ey = groundY - PX * 9;
-    // Engineer cab
-    ctx.fillStyle = '#c41f46';
-    ctx.fillRect(ex, ey, PX * 5, PX * 7);
-    ctx.fillStyle = '#ffe66d';
-    ctx.fillRect(ex + PX, ey + PX * 1.5, PX * 3, PX * 2.5);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(ex - PX, ey - PX, PX * 7, PX);
-    // Boiler barrel + brass stripes
-    ctx.fillStyle = '#ff2e55';
-    ctx.fillRect(ex + PX * 5, groundY - PX * 6, PX * 7, PX * 4);
-    ctx.fillStyle = '#ffe600';
-    ctx.fillRect(ex + PX * 7, groundY - PX * 6, PX, PX * 4);
-    ctx.fillRect(ex + PX * 10, groundY - PX * 6, PX, PX * 4);
-    // Smokestack + gold rim
-    ctx.fillStyle = '#140b2c';
-    ctx.fillRect(ex + PX * 9, groundY - PX * 9, PX * 2, PX * 3);
-    ctx.fillStyle = '#ffe600';
-    ctx.fillRect(ex + PX * 8.5, groundY - PX * 9, PX * 3, PX);
-    // Cowcatcher wedge
-    ctx.fillStyle = '#ffe600';
-    ctx.fillRect(ex + PX * 12, groundY - PX * 3, PX, PX * 2);
-    ctx.fillRect(ex + PX * 13, groundY - PX * 2, PX, PX);
-    // Bright headlamp glow beam
-    ctx.fillStyle = '#fff7a8';
-    ctx.fillRect(ex + PX * 12, groundY - PX * 5, PX, PX * 2);
-    ctx.save();
-    ctx.globalAlpha = 0.22;
-    ctx.fillStyle = '#ffe66d';
-    ctx.fillRect(ex + PX * 13, groundY - PX * 6, PX * 8, PX * 4);
-    ctx.restore();
-    // Engine wheels
-    for (const wx of [ex + PX, ex + PX * 5.5, ex + PX * 9.5]) {
-      ctx.fillStyle = '#140b2c';
-      ctx.fillRect(wx, groundY - PX * 2, PX * 2, PX * 2);
+    // Crimson & Gold Steam Engine at front (az 17.4°..24.0°)
+    const eL = this._projectHorizon(normalizeYaw(baseAz + 17.4), 0);
+    const eR = this._projectHorizon(normalizeYaw(baseAz + 24.0), 0);
+    if ((Math.abs(eL.dAz) <= sv.fovXDeg * 0.68 || Math.abs(eR.dAz) <= sv.fovXDeg * 0.68) && eR.sx > eL.sx) {
+      const ex = snap(eL.sx);
+      const ew = Math.max(PX * 8, snap(eR.sx) - ex);
+      const cabW = Math.max(PX * 3, Math.floor(ew * 0.42));
+      const boilerX = ex + cabW;
+      const boilerW = Math.max(PX * 3, ew - cabW);
+      const ey = groundY - PX * 9;
+
+      // Engineer cab
+      ctx.fillStyle = '#c41f46';
+      ctx.fillRect(ex, ey, cabW, PX * 7);
+      ctx.fillStyle = '#ffe66d';
+      ctx.fillRect(ex + PX, ey + PX * 1.5, Math.max(PX, cabW - PX * 2), PX * 2.5);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(ex - PX, ey - PX, cabW + PX * 2, PX);
+      // Boiler barrel + brass stripes
+      ctx.fillStyle = '#ff2e55';
+      ctx.fillRect(boilerX, groundY - PX * 6, boilerW, PX * 4);
       ctx.fillStyle = '#ffe600';
-      ctx.fillRect(wx + (wheelShift ? PX : 0), groundY - PX * 2 + (wheelShift ? 0 : PX), PX, PX);
+      ctx.fillRect(boilerX + Math.floor(boilerW * 0.3), groundY - PX * 6, PX, PX * 4);
+      ctx.fillRect(boilerX + Math.floor(boilerW * 0.72), groundY - PX * 6, PX, PX * 4);
+      // Smokestack + gold rim
+      const stackX = boilerX + Math.floor(boilerW * 0.56);
+      ctx.fillStyle = '#140b2c';
+      ctx.fillRect(stackX, groundY - PX * 9, PX * 2, PX * 3);
+      ctx.fillStyle = '#ffe600';
+      ctx.fillRect(stackX - Math.floor(PX * 0.5), groundY - PX * 9, PX * 3, PX);
+      // Cowcatcher wedge
+      ctx.fillStyle = '#ffe600';
+      ctx.fillRect(ex + ew, groundY - PX * 3, PX, PX * 2);
+      ctx.fillRect(ex + ew + PX, groundY - PX * 2, PX, PX);
+      // Bright headlamp glow beam
+      ctx.fillStyle = '#fff7a8';
+      ctx.fillRect(ex + ew, groundY - PX * 5, PX, PX * 2);
+      ctx.save();
+      ctx.globalAlpha = 0.22;
+      ctx.fillStyle = '#ffe66d';
+      ctx.fillRect(ex + ew + PX, groundY - PX * 6, PX * 6, PX * 4);
+      ctx.restore();
+      // Engine wheels
+      for (const wx of [ex + PX, boilerX + Math.floor(boilerW * 0.12), boilerX + boilerW - PX * 2]) {
+        ctx.fillStyle = '#140b2c';
+        ctx.fillRect(wx, groundY - PX * 2, PX * 2, PX * 2);
+        ctx.fillStyle = '#ffe600';
+        ctx.fillRect(wx + (wheelShift ? PX : 0), groundY - PX * 2 + (wheelShift ? 0 : PX), PX, PX);
+      }
     }
   }
 
@@ -11098,10 +11001,23 @@ export class FireworksEngine {
   }
 
   _renderConfetti(ctx) {
+    const sv = this._getActiveHorizonView();
     for (const c of this._confetti) {
-      const swayX = c.x + Math.sin(c.age * c.swayFreq + c.phase) * c.swayAmp;
-      const gx = snap(swayX);
-      const gy = snap(c.y);
+      let gx;
+      let gy;
+      if (Number.isFinite(c.azDeg) && Number.isFinite(c.elDeg)) {
+        const az = normalizeYaw(
+          c.azDeg + Math.sin(c.age * c.swayFreq + c.phase) * (c.swayAzAmp || 1.2)
+        );
+        const p = this._projectSky(az, c.elDeg, 1.08);
+        if (Math.abs(p.dAz) > sv.fovXDeg * 0.65 || Math.abs(p.relEl) > sv.fovYDeg * 0.65) continue;
+        gx = snap(p.sx);
+        gy = snap(p.sy);
+      } else {
+        const swayX = c.x + Math.sin(c.age * c.swayFreq + c.phase) * (c.swayAmp || 16);
+        gx = snap(swayX);
+        gy = snap(c.y);
+      }
       const flip = Math.floor(c.age * 8 + c.phase) % 2 === 0;
       ctx.fillStyle = flip ? c.color : c.light;
       ctx.fillRect(gx, gy, PX, PX);
@@ -11244,168 +11160,62 @@ export class FireworksEngine {
       }
     }
 
-    // Keep unlocked Holiday Express train clearly framed along the plaza
-    if (snapEngine._townUpgrades.pixelTrain) {
-      const liveFrac = this._width > 0 ? this._trainX / this._width : 0.24;
-      snapEngine._trainX =
-        liveFrac > 0.05 && liveFrac < 0.78
-          ? Math.round((liveFrac * w) / PX) * PX
-          : Math.round((w * 0.24) / PX) * PX;
-    }
+    // Keep unlocked Holiday Express train & world steam puffs synchronized in world azimuth
+    snapEngine._trainAzDeg = this._trainAzDeg;
+    snapEngine._plazaSteam360 = this._plazaSteam360.map((sp) => ({ ...sp }));
 
-    const srcW = Math.max(1, this._width || w);
-    const srcH = Math.max(1, this._height || h);
-    const sx = w / srcW;
-    const sy = h / srcH;
+    snapEngine._particles = this._particles
+      .filter((p) => p.isSky3D)
+      .map((p) => {
+        const copy = { ...p };
+        const cur = snapEngine._projectSky(copy.az, copy.el);
+        const prv = snapEngine._projectSky(copy.prevAz ?? copy.az, copy.prevEl ?? copy.el);
+        copy.x = cur.sx;
+        copy.y = cur.sy;
+        copy.prevX = prv.sx;
+        copy.prevY = prv.sy;
+        return copy;
+      });
+    snapEngine._rockets = this._rockets
+      .filter((r) => r.isSky3D)
+      .map((r) => ({ ...r, trail: Array.isArray(r.trail) ? r.trail.map((t) => ({ ...t })) : [] }));
+    snapEngine._flashes = this._flashes.filter((f) => f.isSky3D).map((f) => ({ ...f }));
+    snapEngine._fallingGifts = this._fallingGifts.filter((g) => g.isSky3D).map((g) => ({ ...g }));
+    snapEngine._meteors360 = this._meteors360.map((m) => ({ ...m }));
+    snapEngine._shootingStar360 = this._shootingStar360 ? { ...this._shootingStar360 } : null;
+    snapEngine._santa360 = { ...this._santa360 };
+    snapEngine._santa360Dust = this._santa360Dust.map((d) => ({ ...d }));
+    snapEngine._snowflakes360 = this._snowflakes360.map((sf) => ({ ...sf }));
+    snapEngine._windStreaks360 = this._windStreaks360.map((ws) => ({ ...ws }));
 
-    if (snapEngine._skyView.enabled) {
-      snapEngine._particles = this._particles
-        .filter((p) => p.isSky3D)
-        .map((p) => {
-          const copy = { ...p };
-          const cur = snapEngine._projectSky(copy.az, copy.el);
-          const prv = snapEngine._projectSky(copy.prevAz ?? copy.az, copy.prevEl ?? copy.el);
-          copy.x = cur.sx;
-          copy.y = cur.sy;
-          copy.prevX = prv.sx;
-          copy.prevY = prv.sy;
-          return copy;
+    // Ensure crisp vibrant 8-bit fireworks appear even if captured between auto-launches
+    if (snapEngine._particles.length < 24) {
+      const sv = snapEngine._getActiveHorizonView();
+      const yaw = sv.yawDeg;
+      const baseEl = clamp(sv.pitchDeg + 8, 28, 42);
+      const burstSpecs = [
+        { az: normalizeYaw(yaw - Math.min(22, sv.fovXDeg * 0.24)), el: baseEl + 4, pattern: 'starburst', palette: PALETTE[1] },
+        { az: normalizeYaw(yaw + Math.min(22, sv.fovXDeg * 0.24)), el: baseEl, pattern: 'crown', palette: PALETTE[2] },
+      ];
+      for (const spec of burstSpecs) {
+        const proj = snapEngine._projectSky(spec.az, spec.el);
+        snapEngine._explodeRocket({
+          targetX: proj.sx,
+          targetY: proj.sy,
+          targetAz: spec.az,
+          targetEl: spec.el,
+          isSky3D: true,
+          pattern: spec.pattern,
+          palette: spec.palette,
+          scale: 1.45,
         });
-      snapEngine._rockets = this._rockets
-        .filter((r) => r.isSky3D)
-        .map((r) => ({ ...r, trail: Array.isArray(r.trail) ? r.trail.map((t) => ({ ...t })) : [] }));
-      snapEngine._flashes = this._flashes.filter((f) => f.isSky3D).map((f) => ({ ...f }));
-      snapEngine._meteors360 = this._meteors360.map((m) => ({ ...m }));
-      snapEngine._shootingStar360 = this._shootingStar360 ? { ...this._shootingStar360 } : null;
-      snapEngine._santa360 = { ...this._santa360 };
-      snapEngine._santa360Dust = this._santa360Dust.map((d) => ({ ...d }));
-      snapEngine._snowflakes360 = this._snowflakes360.map((sf) => ({ ...sf }));
-      snapEngine._windStreaks360 = this._windStreaks360.map((ws) => ({ ...ws }));
-
-      if (snapEngine._particles.length < 24) {
-        const yaw = snapEngine._skyView.yawDeg;
-        const burstSpecs = [
-          { az: normalizeYaw(yaw - 19), el: 34, pattern: 'starburst', palette: PALETTE[1] },
-          { az: normalizeYaw(yaw + 19), el: 30, pattern: 'crown', palette: PALETTE[2] },
-        ];
-        for (const spec of burstSpecs) {
-          const proj = snapEngine._projectSky(spec.az, spec.el);
-          snapEngine._explodeRocket({
-            targetX: proj.sx,
-            targetY: proj.sy,
-            targetAz: spec.az,
-            targetEl: spec.el,
-            isSky3D: true,
-            pattern: spec.pattern,
-            palette: spec.palette,
-            scale: 1.45,
-          });
-        }
-        for (let step = 0; step < 10; step++) {
-          snapEngine._advanceSnapshotParticles(0.018);
-        }
       }
-    } else {
-      const skyCeiling = Math.max(PX * 16, snapEngine._skylineTopPx - PX * 4);
-      const srcSkyCeiling = Math.max(PX * 16, this._skylineTopPx - PX * 4);
-      const skySy = skyCeiling / srcSkyCeiling;
-
-      snapEngine._particles = this._particles
-        .filter((p) => !p.isSky3D)
-        .map((p) => ({
-          ...p,
-          x: p.x * sx,
-          y: Math.min(skyCeiling, p.y * skySy),
-          prevX: (p.prevX ?? p.x) * sx,
-          prevY: Math.min(skyCeiling, (p.prevY ?? p.y) * skySy),
-        }));
-      snapEngine._rockets = this._rockets
-        .filter((r) => !r.isSky3D)
-        .map((r) => ({
-          ...r,
-          x: r.x * sx,
-          y: r.y * sy,
-          startX: r.startX * sx,
-          startY: r.startY * sy,
-          targetX: r.targetX * sx,
-          targetY: Math.min(skyCeiling, r.targetY * skySy),
-          trail: Array.isArray(r.trail)
-            ? r.trail.map((t) => ({ ...t, x: t.x * sx, y: t.y * sy }))
-            : [],
-        }));
-      snapEngine._flashes = this._flashes
-        .filter((f) => !f.isSky3D)
-        .map((f) => ({
-          ...f,
-          x: f.x * sx,
-          y: Math.min(skyCeiling, f.y * skySy),
-        }));
-      snapEngine._meteors = this._meteors.map((m) => ({
-        ...m,
-        x: m.x * sx,
-        y: Math.min(skyCeiling, m.y * skySy),
-      }));
-      snapEngine._shootingStar = this._shootingStar
-        ? {
-            ...this._shootingStar,
-            x: this._shootingStar.x * sx,
-            y: Math.min(skyCeiling, this._shootingStar.y * skySy),
-          }
-        : null;
-      snapEngine._fallingGifts = this._fallingGifts
-        .filter((g) => !g.isSky3D)
-        .map((g) => ({ ...g, x: g.x * sx, y: g.y * sy }));
-
-      if (this._santa) {
-        const sCopy = { ...this._santa };
-        sCopy.cellPx = PX;
-        sCopy.width = SANTA_FRAME_A[0].length * PX;
-        sCopy.height = SANTA_FRAME_A.length * PX;
-        sCopy.x = clamp(this._santa.x * sx, PX * 4, Math.max(PX * 4, w - sCopy.width - PX * 4));
-        const band = snapEngine._getSantaBand(w, h, sCopy.height, PX);
-        sCopy.baseY = clamp(this._santa.baseY * skySy, band.minY, band.maxY);
-        sCopy.renderY = sCopy.baseY;
-        snapEngine._santa = sCopy;
-        snapEngine._santaDust = this._santaDust.map((d) => ({
-          ...d,
-          x: d.x * sx,
-          y: clamp(d.y * skySy, band.minY, band.maxY + sCopy.height),
-        }));
-      }
-
-      // Ensure crisp vibrant 8-bit fireworks appear even if captured between auto-launches
-      if (snapEngine._particles.length < 28) {
-        const isTall = h > w;
-        const burstSpecs = isTall
-          ? [
-              { x: w * 0.24, y: h * 0.24, pattern: 'starburst', palette: PALETTE[1], scale: 1.5 },
-              { x: w * 0.76, y: h * 0.28, pattern: 'crown', palette: PALETTE[2], scale: 1.55 },
-              { x: w * 0.5, y: h * 0.54, pattern: 'ring', palette: PALETTE[0], scale: 1.45 },
-            ]
-          : [
-              { x: w * 0.19, y: h * 0.28, pattern: 'starburst', palette: PALETTE[1], scale: 1.55 },
-              { x: w * 0.81, y: h * 0.26, pattern: 'crown', palette: PALETTE[2], scale: 1.6 },
-            ];
-        for (const spec of burstSpecs) {
-          snapEngine._explodeRocket({
-            targetX: spec.x,
-            targetY: spec.y,
-            pattern: spec.pattern,
-            palette: spec.palette,
-            scale: spec.scale,
-          });
-        }
-        for (let step = 0; step < 11; step++) {
-          snapEngine._advanceSnapshotParticles(0.018);
-        }
+      for (let step = 0; step < 10; step++) {
+        snapEngine._advanceSnapshotParticles(0.018);
       }
     }
 
-    snapEngine._confetti = this._confetti.map((c) => ({
-      ...c,
-      x: c.x * sx,
-      y: c.y * sy,
-    }));
+    snapEngine._confetti = this._confetti.map((c) => ({ ...c }));
 
     snapEngine._render();
     return offCanvas;
